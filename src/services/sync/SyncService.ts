@@ -443,17 +443,18 @@ class SyncService {
   }
 
   /**
-   * Pull data dari Supabase ke IndexedDB (untuk sync dari server)
+   * Pull data dari Supabase ke IndexedDB (untuk sync dari server).
+   * Mengembalikan jumlah item yang berhasil ditulis ke lokal (0 jika guard aktif).
    */
-  async pullFromSupabase(table: TableName) {
+  async pullFromSupabase(table: TableName): Promise<number> {
     // 🔴 GUARD: Jangan pull jika Supabase tidak dikonfigurasi
     if (!isPostgresConfigured) {
-      return;
+      return 0;
     }
 
     if (!offlineDetector.getStatus()) {
       console.warn('⚠️ Device offline, cannot pull from server');
-      return;
+      return 0;
     }
 
     try {
@@ -463,9 +464,10 @@ class SyncService {
 
       if (error) throw error;
 
-      if (!data) return;
+      if (!data) return 0;
 
       // Update local data
+      let pulledCount = 0;
       for (const item of data) {
         const localItem = await offlineDB[table].get(item.id);
         const localSyncStatus = localItem?.sync_status as SyncStatus | undefined;
@@ -489,12 +491,34 @@ class SyncService {
         localData.sync_status = 'synced';
 
         await offlineDB[table].put(localData as any);
+        pulledCount += 1;
       }
 
-      console.log(`✅ Pulled ${data.length} items from ${table}`);
+      console.log(`✅ Pulled ${pulledCount} items from ${table}`);
+      return pulledCount;
     } catch (error) {
       console.error(`❌ Error pulling from ${table}:`, error);
+      return 0;
     }
+  }
+
+  /**
+   * Tarik seluruh tabel sinkronisasi dari Supabase ke perangkat ini.
+   * Data lokal yang masih pending (created/updated/deleted) tidak akan ditimpa,
+   * sehingga aman dijalankan dari UI oleh admin/super_admin.
+   */
+  async pullAllFromSupabase(): Promise<{ table: TableName; count: number }[]> {
+    const results: { table: TableName; count: number }[] = [];
+    for (const table of offlineDB.SYNC_TABLES as readonly TableName[]) {
+      try {
+        const count = await this.pullFromSupabase(table);
+        results.push({ table, count });
+      } catch (error) {
+        console.error(`Gagal menarik tabel ${table}:`, error);
+        results.push({ table, count: 0 });
+      }
+    }
+    return results;
   }
 
   /**

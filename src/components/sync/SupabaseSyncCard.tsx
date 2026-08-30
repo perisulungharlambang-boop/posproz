@@ -20,6 +20,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Database, 
   Cloud, 
+  CloudDownload,
   CloudOff, 
   Wifi, 
   WifiOff,
@@ -60,6 +61,7 @@ import { offlineDB } from '@/lib/dexieDb';
 import { syncService, type SyncResult } from '@/services/sync/SyncService';
 import { SETUP_SCHEMA_SQL } from '@/lib/setupSchemaSql';
 import { useOfflineFirst, useSyncNow } from '@/hooks/useOfflineFirst';
+import { indexdbUser } from '@/lib/indexdbUser';
 
 // ─── Tipe Data ───────────────────────────────────────
 
@@ -352,6 +354,8 @@ const SupabaseSyncCard: React.FC<SupabaseSyncCardProps> = ({
     message: string;
   }>({ type: null, message: '' });
   const [autoSync, setAutoSync] = useState(true);
+  const [pullingCloud, setPullingCloud] = useState(false);
+  const [pullMessage, setPullMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // ─── Hooks ───────────────────────────────────────
   const { isOnline, isSyncing, pendingItems, lastSyncTime } = useOfflineFirst();
@@ -470,6 +474,32 @@ const SupabaseSyncCard: React.FC<SupabaseSyncCardProps> = ({
       await syncNow();
     } catch (error) {
       console.error('[SupabaseSyncCard] Sync error:', error);
+    }
+  };
+
+  // ─── Hak akses: tombol "Tarik dari Cloud" hanya untuk admin & super_admin ───
+  const isAdminUser = indexdbUser.isAdmin();
+
+  // ─── Handle Tarik Data dari Cloud ────────────────
+  const handlePullFromCloud = async () => {
+    try {
+      setPullingCloud(true);
+      setPullMessage(null);
+      const results = await syncService.pullAllFromSupabase();
+      const totalItems = results.reduce((sum, r) => sum + r.count, 0);
+      setPullMessage({
+        type: 'success',
+        text: `Berhasil menarik ${totalItems} item dari cloud (${results.length} tabel).`,
+      });
+    } catch (error) {
+      console.error('[SupabaseSyncCard] Pull cloud error:', error);
+      setPullMessage({
+        type: 'error',
+        text: 'Gagal menarik data dari cloud. Periksa koneksi internet & konfigurasi Supabase.',
+      });
+    } finally {
+      setPullingCloud(false);
+      fetchPendingCounts();
     }
   };
 
@@ -860,6 +890,23 @@ const SupabaseSyncCard: React.FC<SupabaseSyncCardProps> = ({
                 {manualSyncing ? 'Menyinkronkan...' : 'Sync Sekarang'}
               </button>
 
+              {/* ⬇️ TARIK DARI CLOUD — hanya admin & super_admin */}
+              {isAdminUser && (
+                <button
+                  onClick={handlePullFromCloud}
+                  disabled={pullingCloud || !isOnline || !isPostgresConfigured}
+                  className="flex-1 min-w-[140px] py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2"
+                  title="Tarik seluruh data terbaru dari cloud ke perangkat ini"
+                >
+                  {pullingCloud ? (
+                    <Loader size={14} className="animate-spin" />
+                  ) : (
+                    <CloudDownload size={14} />
+                  )}
+                  {pullingCloud ? 'Menarik...' : 'Tarik dari Cloud'}
+                </button>
+              )}
+
               {showConfig && (
                 <button
                   onClick={() => setAutoSync(!autoSync)}
@@ -897,6 +944,24 @@ const SupabaseSyncCard: React.FC<SupabaseSyncCardProps> = ({
                 Panduan
               </button>
             </div>
+
+            {/* ─── STATUS TARIK DATA ─── */}
+            {pullMessage && (
+              <div
+                className={`flex items-center gap-2 px-4 py-3 rounded-xl text-xs font-bold ${
+                  pullMessage.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-red-50 text-red-700 border border-red-200'
+                }`}
+              >
+                {pullMessage.type === 'success' ? (
+                  <CheckCircle2 size={14} />
+                ) : (
+                  <AlertCircle size={14} />
+                )}
+                {pullMessage.text}
+              </div>
+            )}
 
             {/* ─── SETTINGS PANEL ─── */}
             {showSettings && (
