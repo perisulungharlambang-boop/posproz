@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Environment (KREDENSIAL — JANGAN pernah di-commit)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor & OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+.DS_Store
+Thumbs.db
+
+# Data toko lokal — JANGAN di-upload (backup, export, dll.)
+backup_*.json
+*.xlsx
+*.csv
+
+# Katalog produk toko (ribuan SKU/harga/barcode) — data privat bisnis
+public/products-data.json
+
+# Utilitas one-off lokal (migrasi data harga/stok, convert excel)
+convert-excel.cjs
+update-default-data.cjs
+update-prices-massal.cjs
+update-prices.cjs
+update-stock.cjs
+metadata.json
