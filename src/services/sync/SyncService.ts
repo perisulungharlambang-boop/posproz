@@ -458,9 +458,14 @@ class SyncService {
     }
 
     try {
+      // 🔴 Supabase default hanya mengembalikan maks 1000 baris per kueri —
+      // ribuan produk bisa terpotong. Perluas range agar SEMUA baris ditarik.
+      const PAGE_SIZE = 1000;
       const { data, error } = await supabase
         .from(table)
-        .select('*');
+        .select('*')
+        .order('id')
+        .range(0, PAGE_SIZE * 100 - 1);
 
       if (error) throw error;
 
@@ -498,7 +503,7 @@ class SyncService {
       return pulledCount;
     } catch (error) {
       console.error(`❌ Error pulling from ${table}:`, error);
-      return 0;
+      throw error;
     }
   }
 
@@ -507,15 +512,15 @@ class SyncService {
    * Data lokal yang masih pending (created/updated/deleted) tidak akan ditimpa,
    * sehingga aman dijalankan dari UI oleh admin/super_admin.
    */
-  async pullAllFromSupabase(): Promise<{ table: TableName; count: number }[]> {
-    const results: { table: TableName; count: number }[] = [];
+  async pullAllFromSupabase(): Promise<{ table: TableName; count: number; error?: string }[]> {
+    const results: { table: TableName; count: number; error?: string }[] = [];
     for (const table of offlineDB.SYNC_TABLES as readonly TableName[]) {
       try {
         const count = await this.pullFromSupabase(table);
         results.push({ table, count });
       } catch (error) {
         console.error(`Gagal menarik tabel ${table}:`, error);
-        results.push({ table, count: 0 });
+        results.push({ table, count: 0, error: String(error) });
       }
     }
     return results;

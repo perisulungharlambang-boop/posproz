@@ -487,10 +487,25 @@ const SupabaseSyncCard: React.FC<SupabaseSyncCardProps> = ({
       setPullMessage(null);
       const results = await syncService.pullAllFromSupabase();
       const totalItems = results.reduce((sum, r) => sum + r.count, 0);
-      setPullMessage({
-        type: 'success',
-        text: `Berhasil menarik ${totalItems} item dari cloud (${results.length} tabel).`,
-      });
+      const failed = results.filter((r) => r.count === 0 && r.error);
+
+      if (failed.length > 0) {
+        setPullMessage({
+          type: 'error',
+          text: `Sebagian data gagal ditarik: ${failed
+            .map((r) => tableLabel[r.table] || r.table)
+            .join(', ')}. Berhasil ${totalItems} item dari tabel lain — cek log konsol & koneksi internet.`,
+        });
+      } else {
+        const perTable = results
+          .filter((r) => r.count > 0)
+          .map((r) => `${tableLabel[r.table] || r.table}: ${r.count}`)
+          .join(', ');
+        setPullMessage({
+          type: 'success',
+          text: `Berhasil menarik ${totalItems} item dari cloud.${perTable ? ` ${perTable}.` : ''}`,
+        });
+      }
     } catch (error) {
       console.error('[SupabaseSyncCard] Pull cloud error:', error);
       setPullMessage({
