@@ -522,14 +522,26 @@ const SettingsPage: React.FC = () => {
 
         // 2. Ambil data PG
         setSyncProgress({ step: 'Mengambil data produk dari PostgreSQL...', percent: 15 });
-        const { data: pgProducts, error: pgProdError } = await supabase
-          .from('products')
-          .select('*');
+        const pgProducts: any[] = [];
+        const productPageSize = 1000;
+        let productOffset = 0;
 
-        if (pgProdError) throw pgProdError;
+        while (true) {
+          const { data, error } = await supabase
+            .from('products')
+            .select('*')
+            .order('id')
+            .range(productOffset, productOffset + productPageSize - 1);
+
+          if (error) throw error;
+          if (!data?.length) break;
+
+          pgProducts.push(...data);
+          productOffset += data.length;
+        }
 
         setSyncProgress({ step: 'Menskonsiliasikan data produk (Last Write Wins)...', percent: 35 });
-        const pgProdMap = new Map(pgProducts?.map((p: any) => [p.id, p]) || []);
+        const pgProdMap = new Map(pgProducts.map((p: any) => [p.id, p]));
         let updatedCount = 0;
 
         for (const p of localProducts) {

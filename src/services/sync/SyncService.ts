@@ -535,45 +535,49 @@ class SyncService {
     }
 
     try {
-      // 🔴 Supabase default hanya mengembalikan maks 1000 baris per kueri —
-      // ribuan produk bisa terpotong. Perluas range agar SEMUA baris ditarik.
+      // Supabase/PostgREST membatasi jumlah baris per permintaan (default 1000).
+      // Ambil data secara bertahap agar seluruh tabel, bukan hanya satu halaman, tersinkron.
       const PAGE_SIZE = 1000;
-      const { data, error } = await supabase
-        .from(table)
-        .select('*')
-        .order('id')
-        .range(0, PAGE_SIZE * 100 - 1);
-
-      if (error) throw error;
-
-      if (!data) return 0;
-
-      // Update local data
       let pulledCount = 0;
-      for (const item of data) {
-        const localItem = await offlineDB[table].get(item.id);
-        const localSyncStatus = localItem?.sync_status as SyncStatus | undefined;
-        if (localSyncStatus === 'created' || localSyncStatus === 'updated' || localSyncStatus === 'deleted') {
-          continue;
+      let offset = 0;
+
+      while (true) {
+        const { data, error } = await supabase
+          .from(table)
+          .select('*')
+          .order('id')
+          .range(offset, offset + PAGE_SIZE - 1);
+
+        if (error) throw error;
+        if (!data?.length) break;
+
+        for (const item of data) {
+          const localItem = await offlineDB[table].get(item.id);
+          const localSyncStatus = localItem?.sync_status as SyncStatus | undefined;
+          if (localSyncStatus === 'created' || localSyncStatus === 'updated' || localSyncStatus === 'deleted') {
+            continue;
+          }
+
+          const localData = this.mapFromPostgres(table, item);
+          // Convert timestamps
+          if (localData.updated_at) {
+            localData.updated_at = new Date(localData.updated_at).getTime();
+          }
+          if (localData.created_at) {
+            localData.created_at = new Date(localData.created_at).getTime();
+          }
+          if (localData.synced_at) {
+            localData.synced_at = new Date(localData.synced_at).getTime();
+          }
+
+          // Ensure sync_status is synced
+          localData.sync_status = 'synced';
+
+          await offlineDB[table].put(localData as any);
+          pulledCount += 1;
         }
 
-        const localData = this.mapFromPostgres(table, item);
-        // Convert timestamps
-        if (localData.updated_at) {
-          localData.updated_at = new Date(localData.updated_at).getTime();
-        }
-        if (localData.created_at) {
-          localData.created_at = new Date(localData.created_at).getTime();
-        }
-        if (localData.synced_at) {
-          localData.synced_at = new Date(localData.synced_at).getTime();
-        }
-
-        // Ensure sync_status is synced
-        localData.sync_status = 'synced';
-
-        await offlineDB[table].put(localData as any);
-        pulledCount += 1;
+        offset += data.length;
       }
 
       console.log(`✅ Pulled ${pulledCount} items from ${table}`);
