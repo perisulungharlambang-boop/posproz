@@ -1,4 +1,3 @@
--- ============================================================
 -- Posproz — MIGRASI MULTI-CABANG (BYOK, offline-first)
 -- ============================================================
 -- SKENARIO: Satu project Supabase (URL + anon key SAMA untuk semua
@@ -113,3 +112,32 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS branch_data JSONB DEFAULT '{}'::js
 -- 4. SyncService sudah memakai whitelist kolom; pastikan 'branch_id'
 --    ditambahkan ke whitelist TABLE_COLUMNS tiap tabel di SyncService.ts.
 -- ============================================================
+
+-- ============================================================
+-- REALTIME: aktifkan perubahan INSERT/UPDATE/DELETE untuk semua tabel
+-- sinkronisasi aplikasi. Blok ini idempotent sehingga aman dijalankan
+-- ulang pada project Supabase yang sudah memiliki tabel realtime.
+-- ============================================================
+DO $$
+DECLARE
+  table_name TEXT;
+BEGIN
+  FOREACH table_name IN ARRAY ARRAY[
+    'products', 'categories', 'customers', 'suppliers', 'transactions',
+    'restocks', 'returs', 'debts', 'discounts', 'expenses', 'users', 'sales'
+  ]
+  LOOP
+    IF EXISTS (
+      SELECT 1 FROM pg_tables
+      WHERE schemaname = 'public' AND tablename = table_name
+    ) AND NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = table_name
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', table_name);
+    END IF;
+  END LOOP;
+END $$;

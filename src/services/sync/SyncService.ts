@@ -45,6 +45,7 @@ class SyncService {
   private syncListeners: Set<(stats: SyncStats) => void> = new Set();
   private currentSyncPromise: Promise<SyncResult[]> | null = null;
   private tableSyncPromises = new Map<TableName, Promise<SyncResult>>();
+  private realtimeChannel: any = null;
 
   constructor() {
     // 🔴 GUARD: Jika Supabase tidak dikonfigurasi, jangan mulai sync sama sekali
@@ -58,9 +59,11 @@ class SyncService {
     offlineDetector.subscribe((isOnline) => {
       if (isOnline) {
         console.log('🔄 Device online, starting sync...');
+        this.startRealtimeSync();
         this.startPeriodicSync();
       } else {
         console.log('⏸️ Device offline, pausing sync...');
+        this.stopRealtimeSync();
         this.stopPeriodicSync();
       }
     });
@@ -69,10 +72,85 @@ class SyncService {
     // SyncService.sync() memproses 12 tabel secara berurutan ke Supabase — sangat berat
     // saat startup. Delay 3 detik memberi waktu UI untuk render terlebih dahulu.
     if (offlineDetector.getStatus()) {
+      this.startRealtimeSync();
       setTimeout(() => {
         this.startPeriodicSync();
       }, 3000);
     }
+  }
+
+  private startRealtimeSync() {
+    if (this.realtimeChannel) return;
+
+    const channel = supabase.channel('posproz-all-tables');
+    for (const table of offlineDB.SYNC_TABLES as readonly TableName[]) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        (payload: any) => {
+          void this.handleRealtimeEvent(table, payload);
+        },
+      );
+    }
+
+    this.realtimeChannel = channel;
+    channel.subscribe((status: string) => {
+      if (status === 'SUBSCRIBED') {
+        console.log('🟢 [Realtime]: Sinkronisasi realtime Supabase aktif.');
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        console.error(`🔴 [Realtime]: Status kanal ${status}. Pull berkala tetap menjadi fallback.`);
+      }
+    });
+  }
+
+  private stopRealtimeSync() {
+    if (!this.realtimeChannel) return;
+    void supabase.removeChannel(this.realtimeChannel);
+    this.realtimeChannel = null;
+  }
+
+  private async handleRealtimeEvent(table: TableName, payload: any) {
+    try {
+      if (payload.eventType === 'DELETE') {
+        const id = payload.old?.id ?? payload.old_record?.id;
+        if (!id) return;
+        const localItem = await (offlineDB as any)[table].get(id);
+        if (
+          localItem?.sync_status === 'created'
+          || localItem?.sync_status === 'updated'
+          || localItem?.sync_status === 'deleted'
+        ) {
+          return;
+        }
+        await (offlineDB as any)[table].delete(id);
+        return;
+      }
+
+      const item = payload.new;
+      if (!item?.id) return;
+      const localItem = await (offlineDB as any)[table].get(item.id);
+      if (
+        localItem?.sync_status === 'created'
+        || localItem?.sync_status === 'updated'
+        || localItem?.sync_status === 'deleted'
+      ) {
+        return;
+      }
+
+      const localData = this.mapFromPostgres(table, item);
+      this.normalizePulledTimestamps(localData);
+      localData.sync_status = 'synced';
+      await (offlineDB as any)[table].put(localData as any);
+      this.notifySyncListeners();
+    } catch (error) {
+      console.error(`[Realtime] Gagal menerapkan ${table}:`, error);
+    }
+  }
+
+  private normalizePulledTimestamps(localData: any) {
+    if (localData.updated_at) localData.updated_at = new Date(localData.updated_at).getTime();
+    if (localData.created_at) localData.created_at = new Date(localData.created_at).getTime();
+    if (localData.synced_at) localData.synced_at = new Date(localData.synced_at).getTime();
   }
 
   /**
@@ -241,6 +319,7 @@ class SyncService {
       for (const table of tables) {
         try {
           const result = await this.syncTable(table);
+          await this.pullFromSupabase(table);
           results.push(result);
           console.log(`✅ ${table}: ${result.successful}/${result.total} synced`);
         } catch (error) {
@@ -540,6 +619,7 @@ class SyncService {
       const PAGE_SIZE = 1000;
       let pulledCount = 0;
       let offset = 0;
+      const remoteIds = new Set<string>();
 
       while (true) {
         const { data, error } = await supabase
@@ -552,6 +632,7 @@ class SyncService {
         if (!data?.length) break;
 
         for (const item of data) {
+          remoteIds.add(item.id);
           const localItem = await offlineDB[table].get(item.id);
           const localSyncStatus = localItem?.sync_status as SyncStatus | undefined;
           if (localSyncStatus === 'created' || localSyncStatus === 'updated' || localSyncStatus === 'deleted') {
@@ -559,16 +640,7 @@ class SyncService {
           }
 
           const localData = this.mapFromPostgres(table, item);
-          // Convert timestamps
-          if (localData.updated_at) {
-            localData.updated_at = new Date(localData.updated_at).getTime();
-          }
-          if (localData.created_at) {
-            localData.created_at = new Date(localData.created_at).getTime();
-          }
-          if (localData.synced_at) {
-            localData.synced_at = new Date(localData.synced_at).getTime();
-          }
+          this.normalizePulledTimestamps(localData);
 
           // Ensure sync_status is synced
           localData.sync_status = 'synced';
@@ -578,6 +650,18 @@ class SyncService {
         }
 
         offset += data.length;
+      }
+
+      const localItems = await offlineDB[table].toArray();
+      for (const localItem of localItems) {
+        if (
+          localItem.sync_status !== 'created'
+          && localItem.sync_status !== 'updated'
+          && localItem.sync_status !== 'deleted'
+          && !remoteIds.has(localItem.id)
+        ) {
+          await offlineDB[table].delete(localItem.id);
+        }
       }
 
       console.log(`✅ Pulled ${pulledCount} items from ${table}`);
@@ -692,6 +776,7 @@ class SyncService {
    */
   destroy() {
     this.stopPeriodicSync();
+    this.stopRealtimeSync();
     this.syncListeners.clear();
   }
 }
