@@ -127,8 +127,8 @@ class IndexDBCustomer {
           // 🔴 BUG FIX: array kosong dari PG (mis. schema baru belum terisi) tidak
           // boleh menutupi data lokal — sebelumnya fallback ke Dexie tidak pernah
           // dijalankan sehingga pelanggan offline "hilang" dari daftar & pencarian.
-          const localRows = await (offlineDB as any).customers.toArray();
-          const localById = new Map(localRows.map((r: any) => [r.id, r]));
+          const localRows = (await (offlineDB as any).customers.toArray()) as Array<Customer & { sync_status?: string }>;
+          const localById = new Map(localRows.map((r) => [r.id, r]));
 
           const merged: Customer[] = [];
           const seen = new Set<string>();

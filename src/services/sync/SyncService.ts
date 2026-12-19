@@ -24,6 +24,8 @@ export interface SyncStats {
   isSyncing: boolean;
   pendingItems: number;
   lastSyncTime?: number;
+  lastError?: string;
+  retryCount?: number;
   results?: SyncResult[];
 }
 
@@ -33,8 +35,13 @@ export interface SyncStats {
 class SyncService {
   private isSyncing = false;
   private lastSyncTime: number | null = null;
-  private syncInterval: NodeJS.Timeout | null = null;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private periodicSyncRunning = false;
   private syncIntervalMs = 30000; // Sync setiap 30 detik
+  private retryBaseMs = 30000;
+  private maxRetries = 5;
+  private retryCount = 0;
+  private lastError: string | undefined;
   private syncListeners: Set<(stats: SyncStats) => void> = new Set();
   private currentSyncPromise: Promise<SyncResult[]> | null = null;
   private tableSyncPromises = new Map<TableName, Promise<SyncResult>>();
@@ -107,6 +114,8 @@ class SyncService {
       isSyncing: this.isSyncing,
       pendingItems: stats.total,
       lastSyncTime: this.lastSyncTime || undefined,
+      lastError: this.lastError,
+      retryCount: this.retryCount,
     };
   }
 
@@ -114,21 +123,84 @@ class SyncService {
    * Start periodic sync
    */
   private startPeriodicSync() {
-    if (this.syncInterval) return;
-    this.syncInterval = setInterval(() => {
-      this.sync().catch(console.error);
-    }, this.syncIntervalMs);
-    // Sync immediately
-    this.sync().catch(console.error);
+    if (this.syncTimer || this.periodicSyncRunning) return;
+    this.periodicSyncRunning = true;
+    void this.runPeriodicSync();
+  }
+
+  private schedulePeriodicSync(delay = this.syncIntervalMs) {
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = null;
+      if (this.periodicSyncRunning) return;
+      this.periodicSyncRunning = true;
+      void this.runPeriodicSync();
+    }, delay);
+  }
+
+  private async runPeriodicSync() {
+    try {
+      const results = await this.sync();
+      const failed = results.some((result) => result.failed > 0 || result.errors.length > 0);
+      if (failed) {
+        const error = results
+          .flatMap((result) => result.errors)
+          .map((item) => item.error)
+          .filter(Boolean)
+          .join('; ');
+        this.handleSyncFailure(error || 'Sinkronisasi memiliki item gagal');
+        return;
+      }
+      this.retryCount = 0;
+      this.lastError = undefined;
+      this.notifySyncListeners();
+      this.schedulePeriodicSync();
+    } catch (error) {
+      this.handleSyncFailure(error);
+    } finally {
+      this.periodicSyncRunning = false;
+    }
+  }
+
+  private handleSyncFailure(error: unknown) {
+    this.retryCount++;
+    this.lastError = error instanceof Error ? error.message : String(error);
+    console.error('Sinkronisasi gagal:', this.lastError);
+    this.notifySyncListeners();
+
+    if (this.retryCount >= this.maxRetries) {
+      this.lastError = `Sinkronisasi gagal setelah ${this.maxRetries} percobaan: ${this.lastError}`;
+      this.retryCount = 0;
+      this.notifySyncListeners();
+      this.schedulePeriodicSync();
+      return;
+    }
+
+    const retryDelay = Math.min(
+      this.retryBaseMs * (2 ** (this.retryCount - 1)),
+      15 * 60 * 1000,
+    );
+    this.schedulePeriodicSync(retryDelay);
+  }
+
+  /**
+   * Reset siklus retry secara manual dan jalankan sinkronisasi dari awal.
+   */
+  public resetPeriodicSyncRetry() {
+    this.retryCount = 0;
+    this.lastError = undefined;
+    this.stopPeriodicSync();
+    this.notifySyncListeners();
+    this.startPeriodicSync();
   }
 
   /**
    * Stop periodic sync
    */
   private stopPeriodicSync() {
-    if (this.syncInterval) {
-      clearInterval(this.syncInterval);
-      this.syncInterval = null;
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
     }
   }
 
@@ -217,7 +289,12 @@ class SyncService {
           // 🔴 BUG FIX: hapus fisik tombstone dari Dexie setelah sukses dihapus di
           // server — sebelumnya record hanya berubah status jadi 'synced' sehingga
           // data terhapus tetap muncul selamanya di query getAll() lokal.
-          await (offlineDB as any)[table].delete(item.id);
+          try {
+            await (offlineDB as any)[table].delete(item.id);
+          } catch (deleteError) {
+            console.error(`Gagal menghapus tombstone ${table}/${item.id}:`, deleteError);
+            throw new Error(`Gagal menghapus data lokal setelah sinkronisasi: ${String(deleteError)}`);
+          }
         } else {
           // Handle create/update via upsert
           await this.upsertToSupabase(table, item);

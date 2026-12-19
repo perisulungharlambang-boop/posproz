@@ -23,6 +23,7 @@ import { generateProductId } from '@/lib/utils';
 import { generateUUID } from '@/lib/uuidGenerator';
 import { IDatabase } from './IDatabase';
 import { getDatabaseMode } from '@/lib/supabaseClient';
+import { isNativePlatform } from '@/lib/platformDetector';
 
 class DatabaseService {
   private isInitialized = false;
@@ -205,7 +206,7 @@ class DatabaseService {
     let users: any[] = [];
     let settingsData: any = {};
 
-    if (this.db && false) {
+    if (this.db && isNativePlatform()) {
       // Fetch from SQLite for native platforms
       const productRes = await this.db.query("SELECT * FROM products");
       products = productRes.values || [];
@@ -371,7 +372,7 @@ class DatabaseService {
       // ✅ HAPUS SEMUA DATA TRANSAKSI SAJA
       await indexdbTransaksi.clearAll();
 
-      if (this.db && false) {
+      if (this.db && isNativePlatform()) {
         await this.db.execute("DELETE FROM transactions;");
         await this.db.execute("DELETE FROM transaction_items;");
         await this.db.execute("VACUUM;");
@@ -411,12 +412,12 @@ class DatabaseService {
 
         // Jika ID produk kosong dari file import, atau jika ada duplikat
         // maka generate ID baru. Prioritaskan SKU/Barcode jika ada.
-        if (!finalProductId || (this.db && false && (await this.productExistsInSql(finalProductId)))) {
+        if (!finalProductId || (this.db && isNativePlatform() && (await this.productExistsInSql(finalProductId)))) {
           // Coba generate ID deterministik dari SKU/Barcode
           const tempId = generateProductId(product.sku, product.barcode);
           
           // Periksa apakah ID yang digenerate ini sudah ada
-          if (await indexdbBarang.getBarang(tempId) || (this.db && false && (await this.productExistsInSql(tempId)))) {
+          if (await indexdbBarang.getBarang(tempId) || (this.db && isNativePlatform() && (await this.productExistsInSql(tempId)))) {
             // Jika ID deterministik juga konflik, gunakan UUID fallback
             finalProductId = `prod_autogen_${generateUUID()}`;
           } else {
@@ -431,7 +432,7 @@ class DatabaseService {
         await indexdbBarang.updateBarang(productToSave);
 
         // ✅ Simpan ke SQLite (jika platform native)
-        if (this.db && false) {
+        if (this.db && isNativePlatform()) {
           await this.db.run(`
             INSERT OR REPLACE INTO products 
             (id, name, sku, barcode, category, priceRetail, priceWholesale, stock, min_stock, updated_at)
@@ -478,14 +479,14 @@ class DatabaseService {
   }> {
     const errors: string[] = [];
     const result = {
-      platform: false ? 'native' as const : 'browser' as const,
+      platform: (this.db && isNativePlatform()) ? 'native' as const : 'browser' as const,
       products: { idbToSql: 0, sqlToIdb: 0, conflicts: 0 },
       transactions: { idbToSql: 0, sqlToIdb: 0 },
       errors,
     };
 
     // ✅ Di browser tidak ada SQLite — sync hanya dalam IndexedDB (no-op)
-    if (!false || !this.db) {
+    if (!isNativePlatform() || !this.db) {
       console.log('ℹ️ Berjalan di browser, SQLite tidak tersedia. Sync tidak diperlukan.');
       return result;
     }
@@ -756,7 +757,7 @@ class DatabaseService {
   }
 
   async deduplicateProducts(): Promise<{ removed: number; kept: number }> {
-    if (!this.db || !false) {
+    if (!this.db || !isNativePlatform()) {
       return { removed: 0, kept: await this.countProducts() };
     }
 
@@ -797,7 +798,7 @@ class DatabaseService {
   }
 
   async countProducts(): Promise<number> {
-    if (!this.db || !false) {
+    if (!this.db || !isNativePlatform()) {
       return 0;
     }
     const res = await this.db.query("SELECT COUNT(*) as count FROM products");
@@ -805,7 +806,7 @@ class DatabaseService {
   }
 
   async migrateProductIds(): Promise<{ migrated: number; skipped: number }> {
-    if (!this.db || !false) {
+    if (!this.db || !isNativePlatform()) {
       return { migrated: 0, skipped: 0 };
     }
 

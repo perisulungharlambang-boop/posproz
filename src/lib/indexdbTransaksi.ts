@@ -61,7 +61,7 @@ class IndexDBTransaksi {
       paymentMethod: pMethod,
       paidAmount: pAmount,
       created_at: nowIso,
-      is_synced: true
+      is_synced: false
     };
 
     if (isFirebaseConfigured) {
@@ -121,12 +121,14 @@ class IndexDBTransaksi {
 
     if (isPostgresConfigured && remoteSales === null) {
       try {
-        const { data, error } = await supabase
+        const branchId = getBranchId();
+        let query = supabase
           .from('sales')
-          .select('*')
-          // 🏬 Hanya data cabang sendiri saat multi-cabang aktif
-          .eq('branch_id', getBranchId())
-          .order('created_at', { ascending: false });
+          .select('*');
+        if (branchId) {
+          query = query.eq('branch_id', branchId);
+        }
+        const { data, error } = await query.order('created_at', { ascending: false });
         if (!error && data) {
           remoteSales = data.map((t: any) => ({
             id: t.id,
@@ -170,12 +172,15 @@ class IndexDBTransaksi {
 
     if (isPostgresConfigured) {
       try {
-        const { data, error } = await supabase
+        const branchId = getBranchId();
+        let query = supabase
           .from('sales')
           .select('*')
-          .eq('id', id)
-          .eq('branch_id', getBranchId())
-          .maybeSingle();
+          .eq('id', id);
+        if (branchId) {
+          query = query.eq('branch_id', branchId);
+        }
+        const { data, error } = await query.maybeSingle();
         if (!error && data) {
           return {
             id: data.id,
