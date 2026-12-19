@@ -614,22 +614,30 @@ class SyncService {
     }
 
     try {
-      // Supabase/PostgREST membatasi jumlah baris per permintaan (default 1000).
-      // Ambil data secara bertahap agar seluruh tabel, bukan hanya satu halaman, tersinkron.
+      // Gunakan keyset pagination agar pagination tidak bergeser saat offset
+      // mendekati/melampaui limit baris Supabase pada tabel besar.
       const PAGE_SIZE = 1000;
       let pulledCount = 0;
-      let offset = 0;
+      let cursor: string | null = null;
+      let serverCount: number | null = null;
       const remoteIds = new Set<string>();
 
       while (true) {
-        const { data, error } = await supabase
+        let query = supabase
           .from(table)
-          .select('*')
-          .order('id')
-          .range(offset, offset + PAGE_SIZE - 1);
+          .select('*', { count: 'exact' })
+          .order('id', { ascending: true })
+          .limit(PAGE_SIZE);
+        if (cursor) query = query.gt('id', cursor);
+
+        const { data, error, count } = await query;
 
         if (error) throw error;
         if (!data?.length) break;
+        if (serverCount === null) {
+          serverCount = count;
+          console.log(`[Sync] ${table}: Supabase dapat diakses ${serverCount ?? 'tanpa count'} baris.`);
+        }
 
         for (const item of data) {
           remoteIds.add(item.id);
@@ -649,7 +657,10 @@ class SyncService {
           pulledCount += 1;
         }
 
-        offset += data.length;
+        const nextCursor = String(data[data.length - 1].id);
+        if (nextCursor === cursor) break;
+        cursor = nextCursor;
+        if (data.length < PAGE_SIZE) break;
       }
 
       const localItems = await offlineDB[table].toArray();
@@ -664,7 +675,7 @@ class SyncService {
         }
       }
 
-      console.log(`✅ Pulled ${pulledCount} items from ${table}`);
+      console.log(`✅ Pulled ${pulledCount} items from ${table}; lokal ${localItems.length} setelah rekonsiliasi.`);
       return pulledCount;
     } catch (error) {
       console.error(`❌ Error pulling from ${table}:`, error);
