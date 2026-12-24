@@ -32,7 +32,6 @@ class PrinterService {
       footer: data.footer || settings.storeInfo.footer,
     };
     
-    console.log("Mencetak struk...", printData);
     return this.printUniversal(printData);
   }
 

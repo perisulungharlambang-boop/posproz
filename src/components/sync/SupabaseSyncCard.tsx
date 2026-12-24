@@ -263,7 +263,7 @@ const tutorialSteps = [
               <span className="text-xs font-black">2</span>
             </div>
             <div>
-              <p className="text-sm font-medium text-slate-700">Pastikan setiap tabel memiliki policy <strong>"Allow all for anon"</strong></p>
+              <p className="text-sm font-medium text-slate-700">Pastikan setiap tabel memiliki policy <strong>"Authenticated full access"</strong> dan anon tidak diberikan akses publik</p>
               <p className="text-xs text-slate-500 mt-0.5">Seperti yang sudah disertakan di script SQL di langkah sebelumnya</p>
             </div>
           </div>

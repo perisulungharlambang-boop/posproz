@@ -18,6 +18,13 @@ import { cn, formatCurrency } from '@/lib/utils';
 import { barcodeService } from '@/services/hardware/BarcodeService';
 import { useSettingsStore, LABEL_PRESETS, LabelPreset } from '@/store/useSettingsStore';
 import { Product } from '@/interfaces';
+
+const escapeHtml = (value: unknown): string => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#039;');
 import { indexdbBarang } from '@/lib/indexdbBarang';
 
 interface Props {
@@ -282,7 +289,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
 
     // Badge promo jika ada
     if (item.promoLabel && item.originalPrice && item.originalPrice > item.price) {
-      parts.push(`<div class="label-promo-badge">${item.promoLabel}</div>`);
+      parts.push(`<div class="label-promo-badge">${escapeHtml(item.promoLabel)}</div>`);
     }
 
     if (preset.showBarcode) {
@@ -308,12 +315,12 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
           .replace(/height="[^"]*"/, '');
         parts.push(`<div style="width:100%;overflow:hidden;">${svgMarkup}</div>`);
       } catch {
-        parts.push(`<div style="font-size:8px;font-weight:bold;font-family:monospace;padding:2px 0;">${item.code}</div>`);
+        parts.push(`<div style="font-size:8px;font-weight:bold;font-family:monospace;padding:2px 0;">${escapeHtml(item.code)}</div>`);
       }
     }
 
     if (preset.showName && item.productName) {
-      parts.push(`<div class="label-name" style="font-size:${preset.nameFontSize || 7}px;">${item.productName.toUpperCase()}</div>`);
+      parts.push(`<div class="label-name" style="font-size:${preset.nameFontSize || 7}px;">${escapeHtml(String(item.productName).toUpperCase())}</div>`);
     }
 
     if (preset.showPrice && item.price > 0) {
@@ -328,7 +335,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
 
     // Tampilkan masa berlaku promo
     if (item.promoValidUntil) {
-      parts.push(`<div class="label-valid">Berlaku s/d ${item.promoValidUntil}</div>`);
+      parts.push(`<div class="label-valid">Berlaku s/d ${escapeHtml(item.promoValidUntil)}</div>`);
     }
 
     return `<div class="label"><div class="label-content">${parts.join('')}</div></div>`;

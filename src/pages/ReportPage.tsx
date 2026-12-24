@@ -17,6 +17,13 @@ import { indexdbBarang } from '@/lib/indexdbBarang';
 import { useSettingsStore } from '@/store/useSettingsStore';
 // Note: XLSX is loaded dynamically in `exportToExcel` to avoid large bundle size
 
+const escapeHtml = (value: unknown): string => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#039;');
+
 const ReportPage: React.FC = () => {
   const [isMounted, setIsMounted] = useState(false);
   const [allTransactions, setAllTransactions] = useState<any[]>([]);
@@ -270,7 +277,7 @@ const ReportPage: React.FC = () => {
           <tbody>
             ${filteredTransactions.slice(0, 50).map((trx: any) => `
               <tr>
-                <td>${trx.id}</td>
+                <td>${escapeHtml(trx.id)}</td>
                 <td>${new Date(trx.created_at).toLocaleString('id-ID')}</td>
                 <td>${trx.items?.length || 0}</td>
                 <td class="text-right">Rp ${Number(trx.total).toLocaleString('id-ID')}</td>
@@ -284,7 +291,7 @@ const ReportPage: React.FC = () => {
     const printHtml = `<!DOCTYPE html>
 <html>
 <head>
-  <title>Laporan Laba Rugi - ${storeInfo.name}</title>
+  <title>Laporan Laba Rugi - ${escapeHtml(storeInfo.name)}</title>
   <meta charset="utf-8">
   <style>
     *{margin:0;padding:0;box-sizing:border-box;}
@@ -375,8 +382,8 @@ const ReportPage: React.FC = () => {
   </button>
 
   <div class="header">
-    <h1>${storeInfo.name.toUpperCase()}</h1>
-    <p>${storeInfo.address || ''} ${storeInfo.phone ? '• Telp: ' + storeInfo.phone : ''}</p>
+    <h1>${escapeHtml(storeInfo.name).toUpperCase()}</h1>
+    <p>${escapeHtml(storeInfo.address || '')} ${storeInfo.phone ? '• Telp: ' + escapeHtml(storeInfo.phone) : ''}</p>
   </div>
 
   <div style="text-align:center;">
