@@ -452,7 +452,8 @@ class SyncService {
     // cabang A memperbarui HANYA bagian miliknya, data cabang B tetap utuh.
     if (table === 'products' && dataToUpsert.branch_data && typeof dataToUpsert.branch_data === 'object') {
       const bid = dataToUpsert.branch_id || getBranchId();
-      const validBid = typeof bid === 'string' && bid.trim().length > 0 ? bid : 'default';
+      const validBid = typeof bid === 'string' && bid.trim().length > 0 ? bid.trim() : 'default';
+      dataToUpsert.branch_id = validBid;
       try {
         const { data: existing } = await supabase
           .from('products')
@@ -667,7 +668,7 @@ class SyncService {
 
         const lastItem = data[data.length - 1];
         const lastItemId = lastItem?.id;
-        const nextCursor = lastItemId !== null && lastItemId !== undefined
+        const nextCursor = typeof lastItemId === 'string' || typeof lastItemId === 'number'
           ? String(lastItemId).trim()
           : '';
         if (!nextCursor) break;
