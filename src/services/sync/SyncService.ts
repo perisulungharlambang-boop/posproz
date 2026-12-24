@@ -371,8 +371,15 @@ class SyncService {
           try {
             await (offlineDB as any)[table].delete(item.id);
           } catch (deleteError) {
-            console.error(`Gagal menghapus tombstone ${table}/${item.id}:`, deleteError);
-            throw new Error(`Gagal menghapus data lokal setelah sinkronisasi: ${String(deleteError)}`);
+            console.error(`⚠️ Gagal menghapus tombstone ${table}/${item.id} dari lokal DB:`, deleteError);
+            // Server deletion succeeded. Keep the sync out of the pending retry queue,
+            // while the stale local row can be reconciled/filtered by local consumers.
+            try {
+              await offlineDB.markAsSynced(table, item.id);
+            } catch (markSyncedError) {
+              console.error(`Gagal menandai tombstone ${table}/${item.id} sebagai synced:`, markSyncedError);
+              throw markSyncedError;
+            }
           }
         } else {
           // Handle create/update via upsert
@@ -444,7 +451,8 @@ class SyncService {
     // yang sudah ada di cloud lalu merge entri cabang aktif — sehingga push
     // cabang A memperbarui HANYA bagian miliknya, data cabang B tetap utuh.
     if (table === 'products' && dataToUpsert.branch_data && typeof dataToUpsert.branch_data === 'object') {
-      const bid = dataToUpsert.branch_id || getBranchId() || 'default';
+      const bid = dataToUpsert.branch_id || getBranchId();
+      const validBid = typeof bid === 'string' && bid.trim().length > 0 ? bid : 'default';
       try {
         const { data: existing } = await supabase
           .from('products')
@@ -452,7 +460,7 @@ class SyncService {
           .eq('id', dataToUpsert.id)
           .maybeSingle();
         const prev = existing?.branch_data && typeof existing.branch_data === 'object' ? existing.branch_data : {};
-        dataToUpsert.branch_data = { ...prev, [bid]: { ...dataToUpsert.branch_data } };
+        dataToUpsert.branch_data = { ...prev, [validBid]: { ...dataToUpsert.branch_data } };
       } catch (e) {
         console.error('Gagal merge branch_data produk (kirim apa adanya):', e);
       }
@@ -657,7 +665,12 @@ class SyncService {
           pulledCount += 1;
         }
 
-        const nextCursor = String(data[data.length - 1].id);
+        const lastItem = data[data.length - 1];
+        const lastItemId = lastItem?.id;
+        const nextCursor = lastItemId !== null && lastItemId !== undefined
+          ? String(lastItemId).trim()
+          : '';
+        if (!nextCursor) break;
         if (nextCursor === cursor) break;
         cursor = nextCursor;
         if (data.length < PAGE_SIZE) break;
