@@ -54,7 +54,7 @@ const getProductDisplayPrice = (p: Product, usePromo: boolean, promoPrices: Reco
 };
 
 export default function BarcodePrintModal({ products, onClose }: Props) {
-  const { label: labelSettings, printer, updateLabelSettings } = useSettingsStore();
+  const { label: labelSettings, printer, updateLabelSettings, updatePrinterSettings } = useSettingsStore();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [isPrinting, setIsPrinting] = useState(false);
@@ -92,6 +92,17 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
 
   const activePreset = getPresetForType(labelType);
   const isShelfLabel = labelType === 'shelf';
+  const isRoll = labelSettings.printMode === 'roll';
+  const isA4 = !isRoll && activePreset.paperType === 'a4';
+  const paperWidthMm = printer.paperWidthMm === 80 ? 80 : 58;
+  const marginMm = clampNumber(labelSettings.marginMm, 0, 20, 3);
+  const gapMm = isA4 ? marginMm : clampNumber(labelSettings.gapMm, 0, 5, 2);
+  const columns = Math.max(1, Math.floor(activePreset.columns));
+  const finalPageWidthMm = isRoll
+    ? paperWidthMm
+    : isA4
+      ? 210
+      : activePreset.widthMm * columns + gapMm * (columns - 1);
 
   // 🔴 Auto-fill promoPrices dari pricePromo yang sudah tersimpan
   useEffect(() => {
@@ -170,16 +181,16 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
   };
 
   // Generate print HTML dan langsung cetak
-  const handlePrint = async () => {
+  const handlePrint = async (htmlOverride?: string) => {
     if (selectedProducts.length === 0) return;
     setIsPrinting(true);
     try {
-      const html = await generatePrintHtml();
+      const html = htmlOverride ?? await generatePrintHtml();
       const popup = window.open('', '_blank', 'width=500,height=600,menubar=no,toolbar=no,location=no,status=no,scrollbars=yes,resizable=yes');
       if (!popup) {
         const iframe = document.createElement('iframe');
         iframe.style.position = 'absolute';
-        iframe.style.width = `${printer.paperWidthMm}mm`;
+        iframe.style.width = `${finalPageWidthMm}mm`;
         iframe.style.height = '0';
         iframe.style.border = 'none';
         document.body.appendChild(iframe);
@@ -188,6 +199,9 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
           doc.open();
           doc.write(html);
           doc.close();
+          if (htmlOverride) {
+            setTimeout(() => iframe.contentWindow?.print(), 100);
+          }
           setTimeout(() => { if (document.body.contains(iframe)) document.body.removeChild(iframe); }, 60000);
         } else {
           document.body.removeChild(iframe);
@@ -198,6 +212,12 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
       popup.document.open();
       popup.document.write(html);
       popup.document.close();
+      if (htmlOverride) {
+        setTimeout(() => {
+          popup.focus();
+          popup.print();
+        }, 100);
+      }
     } catch (e) {
       console.error('Print error:', e);
       alert('Gagal mencetak. Periksa izin popup browser.');
@@ -209,10 +229,8 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
   // Generate HTML cetak lengkap dengan layout label
   const generatePrintHtml = async (includeAutoPrint = true): Promise<string> => {
     const preset = activePreset;
-    const gapMm = clampNumber(labelSettings.gapMm, 0, 10, 2);
-    const marginMm = clampNumber(labelSettings.marginMm, 0, 20, 3);
     const copiesToPrint = clampNumber(copies, 1, 99, 1);
-    const paperWidthMm = printer.paperWidthMm === 80 ? 80 : 58;
+    const renderPreset = isRoll ? { ...preset, widthMm: paperWidthMm } : preset;
     const items: Array<{ 
       code: string; 
       productName: string; 
@@ -239,13 +257,11 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
     const JsBarcode = preset.showBarcode ? (await import('jsbarcode')).default : undefined;
     const labelsHtml: string[] = [];
     for (const item of items) {
-      const labelHtml = generateSingleLabel(item, preset, JsBarcode, printer.barcodeRenderMode);
+      const labelHtml = generateSingleLabel(item, renderPreset, JsBarcode, printer.barcodeRenderMode);
       labelsHtml.push(labelHtml);
     }
 
-    const cols = Math.max(1, Math.floor(preset.columns));
-    const isRoll = labelSettings.printMode === 'roll';
-    const isA4 = !isRoll && preset.paperType === 'a4';
+    const cols = columns;
     const labelWidthMm = isRoll ? paperWidthMm : preset.widthMm;
     const rowWidthMm = labelWidthMm * cols + gapMm * (cols - 1);
     let pageContent: string;
@@ -273,7 +289,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
         ? `size:${paperWidthMm}mm auto;margin:0;`
         : `size:${rowWidthMm}mm ${preset.heightMm}mm;margin:0;`;
     const layoutCss = isA4
-      ? `.a4-page{width:100%;min-height:${297 - marginMm * 2}mm;page-break-after:always;}.a4-page:last-child{page-break-after:avoid;}.label-grid{display:grid;grid-template-columns:repeat(${cols},${preset.widthMm}mm);grid-auto-rows:${preset.heightMm}mm;gap:${gapMm}mm;align-content:start;}`
+      ? `.a4-page{width:100%;min-height:${297 - marginMm * 2}mm;page-break-after:always;}.a4-page:last-child{page-break-after:avoid;}.label-grid{display:grid;grid-template-columns:repeat(${cols},${preset.widthMm}mm);grid-auto-rows:${preset.heightMm}mm;gap:${marginMm}mm;align-content:start;}`
       : isRoll
         ? `.roll{width:${paperWidthMm}mm;}.label{width:${paperWidthMm}mm;height:${preset.heightMm}mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}`
         : `.label-row{display:grid;grid-template-columns:repeat(${cols},${preset.widthMm}mm);gap:${gapMm}mm;width:${rowWidthMm}mm;height:${preset.heightMm}mm;page-break-after:always;}.label-row:last-child{page-break-after:avoid;}`;
@@ -482,14 +498,36 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                             : "border-slate-100 bg-white text-slate-600 hover:border-slate-200"
                         )}
                       >
-                        {mode === 'preset' ? 'Preset Label' : `Roll ${printer.paperWidthMm}mm`}
+                        {mode === 'preset' ? 'Preset Label' : 'Roll'}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Preset ukuran — hanya untuk tipe label aktif */}
-                <div className="space-y-1.5">
+                {isRoll && (
+                  <div className="space-y-1.5">
+                    <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Lebar Roll</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([58, 80] as const).map(width => (
+                        <button
+                          key={width}
+                          onClick={() => updatePrinterSettings({ paperWidthMm: width })}
+                          className={cn(
+                            "p-2.5 rounded-xl border-2 text-xs font-black transition-all",
+                            paperWidthMm === width
+                              ? "border-blue-500 bg-blue-50 text-blue-700"
+                              : "border-slate-100 bg-white text-slate-600 hover:border-slate-200"
+                          )}
+                        >
+                          Roll {width}mm
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Preset ukuran hanya mengendalikan layout pada mode preset. */}
+                {!isRoll && <div className="space-y-1.5">
                   <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Ukuran Label</label>
                   <div className="grid grid-cols-2 gap-2">
                     {LABEL_PRESETS
@@ -512,7 +550,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                         </button>
                       ))}
                   </div>
-                </div>
+                </div>}
 
                 {/* Gap & Margin */}
                 <div className="grid grid-cols-2 gap-4">
@@ -521,10 +559,11 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                     <input
                       type="number"
                       min={0}
-                      max={10}
-                      value={labelSettings.gapMm}
-                      onChange={e => updateLabelSettings({ gapMm: clampNumber(e.target.valueAsNumber, 0, 10, labelSettings.gapMm) })}
-                      className="w-full bg-white border-2 border-slate-100 p-2.5 rounded-xl font-bold text-sm text-slate-700 focus:border-blue-500 outline-none transition-all"
+                      max={5}
+                      value={gapMm}
+                      disabled={isA4}
+                      onChange={e => updateLabelSettings({ gapMm: clampNumber(e.target.valueAsNumber, 0, 5, gapMm) })}
+                      className="w-full bg-white border-2 border-slate-100 p-2.5 rounded-xl font-bold text-sm text-slate-700 focus:border-blue-500 outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                   </div>
                   <div className="space-y-1">
@@ -533,9 +572,10 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                       type="number"
                       min={0}
                       max={20}
-                      value={labelSettings.marginMm}
+                      value={marginMm}
+                      disabled={!isA4}
                       onChange={e => updateLabelSettings({ marginMm: clampNumber(e.target.valueAsNumber, 0, 20, labelSettings.marginMm) })}
-                      className="w-full bg-white border-2 border-slate-100 p-2.5 rounded-xl font-bold text-sm text-slate-700 focus:border-blue-500 outline-none transition-all"
+                      className="w-full bg-white border-2 border-slate-100 p-2.5 rounded-xl font-bold text-sm text-slate-700 focus:border-blue-500 outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -550,7 +590,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                       min={1}
                       max={99}
                       value={copies}
-                      onChange={e => setCopies(clampNumber(e.target.valueAsNumber, 1, 99, copies))}
+                      onChange={e => setCopies(clampNumber(e.target.valueAsNumber, 1, 99, 1))}
                       className="w-16 text-center bg-white border-2 border-slate-100 p-2.5 rounded-xl font-black text-sm text-slate-700 focus:border-blue-500 outline-none transition-all"
                     />
                     <button onClick={() => setCopies(Math.min(99, copies + 1))} className="w-10 h-10 bg-white border border-slate-100 rounded-xl font-black text-slate-500 hover:bg-slate-50 transition-all">+</button>
@@ -765,7 +805,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
             Preview
           </button>
           <button
-            onClick={handlePrint}
+            onClick={() => handlePrint()}
             disabled={selectedProducts.length === 0 || isPrinting}
             className="flex-[2] py-4 bg-blue-500 hover:bg-blue-600 text-white rounded-2xl font-black text-sm transition-all shadow-lg shadow-blue-100 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
@@ -814,7 +854,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   {/* Info ukuran */}
                   <div className="flex items-center gap-2 text-[10px] font-bold text-slate-500 uppercase tracking-widest">
                     <span className="px-2.5 py-1 bg-white rounded-lg border border-slate-200 shadow-sm">
-                      {activePreset.widthMm} × {activePreset.heightMm} mm
+                      {isRoll ? paperWidthMm : activePreset.widthMm} × {activePreset.heightMm} mm
                     </span>
                     <span className="px-2.5 py-1 bg-white rounded-lg border border-slate-200 shadow-sm">
                       {activePreset.columns > 1 ? `${activePreset.columns} kolom` : 'Single'}
@@ -829,14 +869,14 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   {/* Kertas preview */}
                   <div
                     className="bg-white rounded-2xl shadow-xl p-5 mx-auto border border-slate-200"
-                    style={{ maxWidth: `${activePreset.widthMm * 2.8}px`, width: '100%' }}
+                    style={{ maxWidth: `${finalPageWidthMm * 2.8}px`, width: '100%' }}
                   >
                     <iframe
                       title="Preview label cetak"
                       srcDoc={previewHtml}
                       sandbox=""
                       className="block w-full rounded-lg border-0 bg-white"
-                      style={{ height: '520px' }}
+                      style={{ height: '520px', width: `${finalPageWidthMm}mm`, maxWidth: '100%' }}
                     />
                   </div>
 
@@ -853,8 +893,9 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   Tutup
                 </button>
                 <button
-                  onClick={() => { setShowPreview(false); setTimeout(() => handlePrint(), 200); }}
-                  className="flex-[2] py-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-blue-100 flex items-center justify-center gap-2 active:scale-95 transition-all"
+                  onClick={() => { setShowPreview(false); setTimeout(() => handlePrint(previewHtml), 200); }}
+                  disabled={isPrinting}
+                  className="flex-[2] py-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-blue-100 flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Printer size={16} />
                   Cetak Sekarang
