@@ -110,7 +110,7 @@ class BarcodeService {
         ? `size:A4 portrait;margin:${marginMm}mm;`
         : `size:${rowWidthMm}mm ${preset.heightMm}mm;margin:0;`;
     const layoutCss = isRoll
-      ? `.roll{width:${paperWidth}mm;}.label{width:${paperWidth}mm;height:${preset.heightMm}mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}`
+      ? `.roll{width:${paperWidth}mm;}.label{width:${paperWidth}mm;height:${preset.heightMm + gapMm}mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}`
       : isA4
         ? `.a4-page{width:100%;min-height:${297 - marginMm * 2}mm;page-break-after:always;}.a4-page:last-child{page-break-after:avoid;}.label-grid{display:grid;grid-template-columns:repeat(${columns},${preset.widthMm}mm);grid-auto-rows:${preset.heightMm}mm;gap:${marginMm}mm;align-content:start;}`
         : `.label-row{display:grid;grid-template-columns:repeat(${columns},${preset.widthMm}mm);gap:${gapMm}mm;width:${rowWidthMm}mm;height:${preset.heightMm}mm;page-break-after:always;}.label-row:last-child{page-break-after:avoid;}`;
@@ -146,6 +146,7 @@ body{font-family:Arial,Helvetica,sans-serif;}
 .label>div{width:100%;}
 ${layoutCss}
 svg{width:100%!important;height:auto!important;shape-rendering:crispEdges;}
+${isRoll ? `@media print{html,body{width:${paperWidth}mm!important;margin:0!important;padding:0!important;}.roll,.label{width:${paperWidth}mm!important;}}` : ''}
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
 </style></head><body>${pageContent}${printScript}</body></html>`;
   }
@@ -322,9 +323,20 @@ svg{width:100%!important;height:auto!important;shape-rendering:crispEdges;}
   }
 
   private _printViaIframe(htmlContent: string): void {
+    const { label, printer } = useSettingsStore.getState();
+    const preset = LABEL_PRESETS.find(item => item.id === label.activePreset) ?? LABEL_PRESETS[0];
+    const isRoll = label.printMode === 'roll';
+    const isA4 = !isRoll && preset.paperType === 'a4';
+    const gapMm = Number.isFinite(label.gapMm) ? Math.max(0, Math.min(5, label.gapMm)) : 2;
+    const columns = Math.max(1, Math.floor(preset.columns));
+    const pageWidthMm = isRoll
+      ? printer.paperWidthMm
+      : isA4
+        ? 210
+        : preset.widthMm * columns + gapMm * (columns - 1);
     var iframe = document.createElement('iframe');
-    iframe.style.position = 'absolute'; iframe.style.width = '100%'; iframe.style.height = '0';
-    iframe.style.border = '0'; iframe.style.left = '-9999px'; iframe.style.top = '-9999px';
+    iframe.style.position = 'absolute'; iframe.style.width = `${pageWidthMm}mm`; iframe.style.height = '1px';
+    iframe.style.border = '0'; iframe.style.left = '-9999px'; iframe.style.top = '0';
     document.body.appendChild(iframe);
     var doc = iframe.contentWindow?.document || iframe.contentDocument;
     if (!doc) { document.body.removeChild(iframe); return; }
