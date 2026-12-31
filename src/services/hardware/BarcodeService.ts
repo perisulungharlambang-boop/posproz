@@ -38,14 +38,13 @@ class BarcodeService {
     const settings = useSettingsStore.getState();
     const renderMode = settings.printer?.barcodeRenderMode ?? 'svg';
 
-    // ✅ UKURAN KOMPAK UNTUK THERMAL 58MM
-    const CONTAINER_WIDTH = 130;
+    const CONTAINER_WIDTH = Math.round((settings.printer?.paperWidthMm ?? 58) * 3.78 - 15);
     const BAR_WIDTH = 0.8;
     const BAR_HEIGHT = 22;
     const FONT_SIZE = 8;
 
-    const wrapperStyle = `display:flex;flex-direction:column;align-items:center;justify-content:flex-start;background:white;padding:1px;width:100%;max-width:${CONTAINER_WIDTH}px;margin:0 auto;overflow:hidden;`;
-    const nameDisplay = productName ? `<div style="font-size:6px;font-weight:bold;text-align:center;margin-top:1px;padding:0 1px;word-break:break-word;max-width:${CONTAINER_WIDTH}px;line-height:1.1;">${escapeHtml(productName.toUpperCase())}</div>` : '';
+    const wrapperStyle = `display:flex;flex-direction:column;align-items:center;justify-content:flex-start;background:white;padding:1px;width:100%;max-width:100%;margin:0 auto;overflow:hidden;`;
+    const nameDisplay = productName ? `<div style="font-size:6px;font-weight:bold;text-align:center;margin-top:1px;padding:0 1px;word-break:break-word;width:100%;max-width:100%;line-height:1.1;">${escapeHtml(productName.toUpperCase())}</div>` : '';
     const priceDisplay = price && price > 0 ? `<div style="font-size:7px;font-weight:900;text-align:center;margin-top:0;color:#059669;">Rp ${price.toLocaleString('id-ID')}</div>` : '';
 
     if (renderMode === 'png') {
@@ -74,7 +73,7 @@ class BarcodeService {
     svgEl.setAttribute('viewBox', validViewBox);
     svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svgEl.setAttribute('shape-rendering', 'crispEdges');
-    const svgMarkup = svg.outerHTML.replace(/width="[^"]*"/, '').replace(/height="[^"]*"/, '').replace('<svg', `<svg style="width:100%;height:auto;max-width:${CONTAINER_WIDTH}px;display:block;"`);
+    const svgMarkup = svg.outerHTML.replace(/width="[^"]*"/, '').replace(/height="[^"]*"/, '').replace('<svg', '<svg style="width:100%;height:auto;max-width:100%;display:block;"');
     return `<div style="${wrapperStyle}"><div style="width:100%;overflow:hidden;text-align:center;">${svgMarkup}</div>${nameDisplay}${priceDisplay}</div>`;
   }
 

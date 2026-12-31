@@ -104,15 +104,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
       ? 210
       : activePreset.widthMm * columns + gapMm * (columns - 1);
   const previewLabelCount = selectedIds.size * clampNumber(copies, 1, 99, 1);
-  const previewWidthMm = isRoll
-    ? paperWidthMm
-    : activePreset.widthMm * columns + gapMm * (columns - 1);
-  const previewRows = Math.ceil(previewLabelCount / columns);
-  const previewPages = isA4 ? Math.ceil(previewRows / 8) : 1;
-  const previewHeightMm = isRoll
-    ? previewLabelCount * (activePreset.heightMm + gapMm)
-    : previewRows * activePreset.heightMm +
-      (isA4 ? Math.max(0, previewRows - previewPages) * marginMm : 0);
+  const previewLabelWidthMm = isRoll ? paperWidthMm : activePreset.widthMm;
 
   // 🔴 Auto-fill promoPrices dari pricePromo yang sudah tersimpan
   useEffect(() => {
@@ -179,7 +171,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
     if (selectedProducts.length === 0) return;
     setIsPrinting(true);
     try {
-      const html = await generatePrintHtml(false);
+      const html = await generatePrintHtml(false, true);
       setPreviewHtml(html);
       setShowPreview(true);
     } catch (e) {
@@ -239,7 +231,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
   };
 
   // Generate HTML cetak lengkap dengan layout label
-  const generatePrintHtml = async (includeAutoPrint = true): Promise<string> => {
+  const generatePrintHtml = async (includeAutoPrint = true, previewOnly = false): Promise<string> => {
     const preset = activePreset;
     const copiesToPrint = clampNumber(copies, 1, 99, 1);
     const renderPreset = isRoll ? { ...preset, widthMm: paperWidthMm } : preset;
@@ -265,6 +257,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
         });
       }
     }
+    if (previewOnly) items.splice(1);
 
     const JsBarcode = preset.showBarcode ? (await import('jsbarcode')).default : undefined;
     const labelsHtml: string[] = [];
@@ -305,6 +298,12 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
       : isRoll
         ? `.roll{width:${paperWidthMm}mm;}.label{width:${paperWidthMm}mm;height:${preset.heightMm + gapMm}mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}`
         : `.label-row{display:grid;grid-template-columns:repeat(${cols},${preset.widthMm}mm);gap:${gapMm}mm;width:${rowWidthMm}mm;height:${preset.heightMm}mm;page-break-after:always;}.label-row:last-child{page-break-after:avoid;}`;
+    const printRollCss = isRoll
+      ? `@media print{html,body{display:block!important;width:${paperWidthMm}mm!important;min-width:${paperWidthMm}mm!important;max-width:${paperWidthMm}mm!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;transform:none!important;zoom:1!important;}body *{transform:none!important;zoom:1!important;}.roll,.roll>.label{display:block!important;width:${paperWidthMm}mm!important;min-width:${paperWidthMm}mm!important;max-width:${paperWidthMm}mm!important;margin:0!important;}.roll>.label{height:${preset.heightMm + gapMm}mm!important;box-sizing:border-box!important;page-break-inside:avoid;}.roll .label-content,.roll .barcode-frame{width:${paperWidthMm - 3}mm!important;max-width:${paperWidthMm - 3}mm!important;}.roll svg,.roll img{max-width:${paperWidthMm - 3}mm!important;}}`
+      : '';
+    const previewCss = previewOnly
+      ? `html,body{width:100%;height:100%;min-height:0;margin:0;padding:0;overflow:hidden;box-sizing:border-box;}body{height:100%;}.roll,.label-row,.a4-page,.label-grid{display:block;width:100%;height:100%;min-height:0;max-height:100%;page-break-after:auto;overflow:hidden;}.label{display:flex;width:100%;height:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;}.label-content{display:flex;width:100%;height:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden;}.label-content svg,.label-content img{display:block;width:100%;max-width:100%;height:auto!important;max-height:100%;object-fit:contain;}`
+      : `html,body{width:100%;min-height:0;}.roll{width:100%;}.label{width:100%;height:auto;aspect-ratio:${labelWidthMm}/${isRoll ? preset.heightMm + gapMm : preset.heightMm};}.label-row{width:100%;height:auto;grid-template-columns:repeat(${cols},minmax(0,1fr));}.a4-page{width:100%;min-height:0;page-break-after:auto;}.label-grid{grid-template-columns:repeat(${cols},minmax(0,1fr));grid-auto-rows:auto;}`;
     const autoPrintScript = includeAutoPrint
       ? `<script>(function(){window.onload=function(){setTimeout(function(){window.focus();window.print();},100);};var mq=window.matchMedia('print');mq.addEventListener('change',function(event){if(!event.matches){setTimeout(function(){window.close();},100);}});})();<\/script>`
       : '';
@@ -331,14 +330,10 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
 .shelf-sku{grid-column:1;grid-row:2;align-self:end;font-family:monospace;font-size:10px;color:#475569;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .shelf-price{grid-column:2;grid-row:2;align-self:end;text-align:right;font-size:${preset.priceFontSize || 28}px;font-weight:900;line-height:1;color:#0f172a;white-space:nowrap;}
 @media screen{
-  html,body{width:100%;min-height:0;}
-  .roll{width:100%;}
-  .label{width:100%;height:auto;aspect-ratio:${labelWidthMm}/${isRoll ? preset.heightMm + gapMm : preset.heightMm};}
-  .label-row{width:100%;height:auto;grid-template-columns:repeat(${cols},minmax(0,1fr));}
-  .a4-page{width:100%;min-height:0;page-break-after:auto;}
-  .label-grid{grid-template-columns:repeat(${cols},minmax(0,1fr));grid-auto-rows:auto;}
+  ${previewCss}
 }
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
+${printRollCss}
 </style></head><body>${pageContent}${autoPrintScript}</body></html>`;
   };
 
@@ -444,7 +439,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
         initial={{ opacity: 0, scale: 0.92, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.92, y: 20 }}
-        className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl flex flex-col max-h-[92vh]"
+        className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl flex flex-col max-h-[92vh] text-[#0f172a]"
       >
         {/* Header */}
         <div className="p-6 border-b border-slate-100 flex items-center justify-between shrink-0">
@@ -453,8 +448,8 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
               <Printer size={22} strokeWidth={2.5} />
             </div>
             <div>
-              <h3 className="text-xl font-black text-slate-900 tracking-tight">Cetak Label</h3>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
+              <h3 className="text-xl font-black text-[#0f172a] tracking-tight">Cetak Label</h3>
+              <p className="text-[10px] font-bold text-[#475569] uppercase tracking-widest mt-0.5">
                 {products.length} produk tersedia · {selectedProducts.length} terpilih
               </p>
             </div>
@@ -497,7 +492,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
             >
               <div className="flex items-center gap-2">
                 <Settings2 size={16} className="text-slate-400" />
-                <span className="text-xs font-black text-slate-700 uppercase tracking-widest">Pengaturan Label</span>
+                <span className="text-xs font-black text-[#0f172a] uppercase tracking-widest">Pengaturan Label</span>
               </div>
               {showSettings ? <ChevronUp size={16} className="text-slate-400" /> : <ChevronDown size={16} className="text-slate-400" />}
             </button>
@@ -505,7 +500,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
             {showSettings && (
               <div className="space-y-4 pt-2 animate-in slide-in-from-top-2 duration-200">
                 <div className="space-y-1.5">
-                  <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Mode Cetak</label>
+                  <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Mode Cetak</label>
                   <div className="grid grid-cols-2 gap-2">
                     {(['preset', 'roll'] as const).map(mode => (
                       <button
@@ -526,7 +521,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
 
                 {isRoll && (
                   <div className="space-y-1.5">
-                    <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Lebar Roll</label>
+                    <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Lebar Roll</label>
                     <div className="grid grid-cols-2 gap-2">
                       {([58, 80] as const).map(width => (
                         <button
@@ -548,7 +543,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
 
                 {/* Preset ukuran hanya mengendalikan layout pada mode preset. */}
                 {!isRoll && <div className="space-y-1.5">
-                  <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Ukuran Label</label>
+                  <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Ukuran Label</label>
                   <div className="grid grid-cols-2 gap-2">
                     {LABEL_PRESETS
                       .filter(p => p.id.startsWith('shelf-') === isShelfLabel)
@@ -575,7 +570,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                 {/* Gap & Margin */}
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Gap (mm)</label>
+                    <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Gap (mm)</label>
                     <input
                       type="number"
                       min={0}
@@ -587,7 +582,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Margin Halaman (mm)</label>
+                    <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Margin Halaman (mm)</label>
                     <input
                       type="number"
                       min={0}
@@ -602,7 +597,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
 
                 {/* Jumlah copy */}
                 <div className="space-y-1">
-                  <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Jumlah Copy per Produk</label>
+                  <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Jumlah Copy per Produk</label>
                   <div className="flex items-center gap-2">
                     <button onClick={() => setCopies(Math.max(1, copies - 1))} className="w-10 h-10 bg-white border border-slate-100 rounded-xl font-black text-slate-500 hover:bg-slate-50 transition-all">−</button>
                     <input
@@ -622,7 +617,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Sparkles size={16} className="text-rose-500" />
-                      <span className="text-xs font-black text-slate-700 uppercase tracking-widest">Mode Promo</span>
+                      <span className="text-xs font-black text-[#0f172a] uppercase tracking-widest">Mode Promo</span>
                     </div>
                     <button
                       onClick={() => setUsePromo(!usePromo)}
@@ -641,7 +636,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   {usePromo && (
                     <div className="space-y-3 animate-in slide-in-from-top-2 duration-200">
                       <div className="space-y-1">
-                        <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Label Promo</label>
+                        <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Label Promo</label>
                         <input
                           type="text"
                           value={promoLabel}
@@ -651,7 +646,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[9px] font-black text-slate-600 uppercase tracking-widest px-1">Masa Berlaku (opsional)</label>
+                        <label className="text-[9px] font-black text-[#475569] uppercase tracking-widest px-1">Masa Berlaku (opsional)</label>
                         <input
                           type="text"
                           value={promoValidUntil}
@@ -847,7 +842,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
               initial={{ opacity: 0, scale: 0.92, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.92, y: 20 }}
-              className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
+              className="bg-white w-full max-w-2xl rounded-[32px] shadow-2xl flex flex-col max-h-[90vh] overflow-hidden text-[#0f172a]"
             >
               {/* Header */}
               <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-gradient-to-r from-blue-50 to-indigo-50/50">
@@ -856,8 +851,8 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                     <Barcode size={18} />
                   </div>
                   <div>
-                    <h4 className="font-black text-slate-800">Preview Label</h4>
-                    <p className="text-[9px] font-bold text-slate-600 uppercase tracking-widest mt-0.5">
+                    <h4 className="font-black text-[#0f172a]">Preview Label</h4>
+                    <p className="text-[9px] font-bold text-[#475569] uppercase tracking-widest mt-0.5">
                       {activePreset.name} · {selectedProducts.length * copies} label
                       {usePromo && <span className="text-rose-500"> · Promo</span>}
                     </p>
@@ -887,25 +882,22 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   </div>
 
                   {/* Kertas preview */}
-                  <div
-                    className="bg-white rounded-2xl shadow-xl p-5 mx-auto border border-slate-200 w-full"
-                    style={{ maxWidth: `${previewWidthMm * 3.78}px` }}
-                  >
-                    <iframe
-                      title="Preview label cetak"
-                      srcDoc={previewHtml}
-                      sandbox=""
-                      className="block w-full rounded-lg border-0 bg-white"
-                      style={{
-                        aspectRatio: `${previewWidthMm} / ${previewHeightMm}`,
-                        maxWidth: '100%',
-                        height: 'auto',
-                      }}
-                    />
+                  <div className="bg-white rounded-2xl shadow-xl p-4 mx-auto border border-slate-200 w-full">
+                    <div
+                      className="relative w-full overflow-hidden"
+                      style={{ aspectRatio: `${previewLabelWidthMm} / ${isRoll ? activePreset.heightMm + gapMm : activePreset.heightMm}` }}
+                    >
+                      <iframe
+                        title="Preview label cetak"
+                        srcDoc={previewHtml}
+                        sandbox=""
+                        className="absolute inset-0 block h-full w-full rounded-lg border-0 bg-white"
+                      />
+                    </div>
                   </div>
 
                   {/* Catatan */}
-                  <p className="text-[9px] text-slate-600 font-bold text-center max-w-xs">
+                  <p className="text-[9px] text-[#475569] font-bold text-center max-w-xs">
                     💡 Pastikan ukuran kertas sesuai preset. Pada dialog cetak, atur Margins: None dan Scale: 100%.
                   </p>
                 </div>
@@ -917,7 +909,7 @@ svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
                   Tutup
                 </button>
                 <button
-                  onClick={() => { setShowPreview(false); setTimeout(() => handlePrint(previewHtml), 200); }}
+                  onClick={() => { setShowPreview(false); setTimeout(() => handlePrint(), 200); }}
                   disabled={isPrinting}
                   className="flex-[2] py-3.5 bg-blue-500 hover:bg-blue-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-blue-100 flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                 >
