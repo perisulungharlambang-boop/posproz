@@ -32,15 +32,21 @@ interface Props {
   onClose: () => void;
 }
 
+const isValidPromoPrice = (price: number | undefined, retailPrice: number): price is number =>
+  Number.isFinite(price) && price! > 0 && price! < retailPrice;
+
+const clampNumber = (value: number, min: number, max: number, fallback: number): number =>
+  Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+
 // 🔴 Helper: ambil harga efektif — prioritas: custom promo > pricePromo tersimpan > priceRetail
 const getProductDisplayPrice = (p: Product, usePromo: boolean, promoPrices: Record<string, number>): number => {
   if (usePromo) {
     // 1. Harga promo yang diinput manual di modal
-    if (promoPrices[p.id] !== undefined && promoPrices[p.id] > 0) {
+    if (isValidPromoPrice(promoPrices[p.id], p.priceRetail)) {
       return promoPrices[p.id];
     }
     // 2. Harga promo yang sudah tersimpan di database
-    if (p.pricePromo && p.pricePromo > 0) {
+    if (isValidPromoPrice(p.pricePromo, p.priceRetail)) {
       return p.pricePromo;
     }
   }
@@ -48,7 +54,7 @@ const getProductDisplayPrice = (p: Product, usePromo: boolean, promoPrices: Reco
 };
 
 export default function BarcodePrintModal({ products, onClose }: Props) {
-  const { label: labelSettings, updateLabelSettings } = useSettingsStore();
+  const { label: labelSettings, printer, updateLabelSettings } = useSettingsStore();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [isPrinting, setIsPrinting] = useState(false);
@@ -66,7 +72,10 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
   const [promoSaved, setPromoSaved] = useState(false);
 
   // 🔴 Tab jenis label: 'barcode' | 'shelf'
-  const [labelType, setLabelType] = useState<'barcode' | 'shelf'>('barcode');
+  const [labelType, setLabelType] = useState<'barcode' | 'shelf'>(() => {
+    const storedPreset = LABEL_PRESETS.find(p => p.id === labelSettings.activePreset);
+    return storedPreset?.id.startsWith('shelf-') ? 'shelf' : 'barcode';
+  });
 
   // 🔴 Pilih preset pertama untuk tipe label yang aktif
   const getPresetForType = (type: 'barcode' | 'shelf'): LabelPreset => {
@@ -84,19 +93,11 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
   const activePreset = getPresetForType(labelType);
   const isShelfLabel = labelType === 'shelf';
 
-  // 🔴 Auto-detect: jika ada produk dengan pricePromo, aktifkan mode promo otomatis
-  useEffect(() => {
-    const hasPromoProduct = products.some(p => p.pricePromo && p.pricePromo > 0);
-    if (hasPromoProduct) {
-      setUsePromo(true);
-    }
-  }, [products]);
-
   // 🔴 Auto-fill promoPrices dari pricePromo yang sudah tersimpan
   useEffect(() => {
     const initial: Record<string, number> = {};
     products.forEach(p => {
-      if (p.pricePromo && p.pricePromo > 0) {
+      if (isValidPromoPrice(p.pricePromo, p.priceRetail)) {
         initial[p.id] = p.pricePromo;
       }
     });
@@ -109,17 +110,23 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
     const q = search.toLowerCase().trim();
     return products.filter(p => 
       p.name?.toLowerCase().includes(q) || 
-      p.sku?.toLowerCase().includes(q)
+      p.sku?.toLowerCase().includes(q) ||
+      p.category?.toLowerCase().includes(q) ||
+      ('barcode' in p && typeof p.barcode === 'string' && p.barcode.toLowerCase().includes(q))
     );
   }, [products, search]);
 
+  const allFilteredSelected = filteredProducts.length > 0 &&
+    filteredProducts.every(product => selectedIds.has(product.id));
+
   // Select / Deselect semua
   const toggleSelectAll = () => {
-    if (selectedIds.size === filteredProducts.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredProducts.map(p => p.id)));
-    }
+    setSelectedIds(previous => {
+      const next = new Set(previous);
+      if (allFilteredSelected) filteredProducts.forEach(product => next.delete(product.id));
+      else filteredProducts.forEach(product => next.add(product.id));
+      return next;
+    });
   };
 
   const toggleSelect = (id: string) => {
@@ -135,7 +142,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
 
   // Mengatur harga promo untuk produk tertentu
   const setPromoPrice = (productId: string, price: number) => {
-    setPromoPrices(prev => ({ ...prev, [productId]: price }));
+    setPromoPrices(prev => ({ ...prev, [productId]: Number.isFinite(price) ? price : 0 }));
   };
 
   const getEffectivePrice = (p: Product): number => {
@@ -151,7 +158,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
     if (selectedProducts.length === 0) return;
     setIsPrinting(true);
     try {
-      const html = await generatePrintHtml();
+      const html = await generatePrintHtml(false);
       setPreviewHtml(html);
       setShowPreview(true);
     } catch (e) {
@@ -172,7 +179,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
       if (!popup) {
         const iframe = document.createElement('iframe');
         iframe.style.position = 'absolute';
-        iframe.style.width = '0';
+        iframe.style.width = `${printer.paperWidthMm}mm`;
         iframe.style.height = '0';
         iframe.style.border = 'none';
         document.body.appendChild(iframe);
@@ -181,8 +188,10 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
           doc.open();
           doc.write(html);
           doc.close();
-          setTimeout(() => { iframe.contentWindow?.print(); }, 300);
           setTimeout(() => { if (document.body.contains(iframe)) document.body.removeChild(iframe); }, 60000);
+        } else {
+          document.body.removeChild(iframe);
+          throw new Error('Dokumen iframe cetak tidak tersedia');
         }
         return;
       }
@@ -198,8 +207,12 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
   };
 
   // Generate HTML cetak lengkap dengan layout label
-  const generatePrintHtml = async (): Promise<string> => {
+  const generatePrintHtml = async (includeAutoPrint = true): Promise<string> => {
     const preset = activePreset;
+    const gapMm = clampNumber(labelSettings.gapMm, 0, 10, 2);
+    const marginMm = clampNumber(labelSettings.marginMm, 0, 20, 3);
+    const copiesToPrint = clampNumber(copies, 1, 99, 1);
+    const paperWidthMm = printer.paperWidthMm === 80 ? 80 : 58;
     const items: Array<{ 
       code: string; 
       productName: string; 
@@ -211,7 +224,7 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
     
     for (const p of selectedProducts) {
       const code = p.sku?.trim() || barcodeService.generateCode(p.name);
-      for (let c = 0; c < copies; c++) {
+      for (let c = 0; c < copiesToPrint; c++) {
         items.push({ 
           code, 
           productName: p.name, 
@@ -223,99 +236,147 @@ export default function BarcodePrintModal({ products, onClose }: Props) {
       }
     }
 
-    // Generate setiap label
+    const JsBarcode = preset.showBarcode ? (await import('jsbarcode')).default : undefined;
     const labelsHtml: string[] = [];
     for (const item of items) {
-      const labelHtml = await generateSingleLabel(item, preset);
+      const labelHtml = generateSingleLabel(item, preset, JsBarcode, printer.barcodeRenderMode);
       labelsHtml.push(labelHtml);
     }
 
-    // Layout grid atau single column
-    const cols = preset.columns;
-    let gridHtml = '';
-    if (cols > 1) {
+    const cols = Math.max(1, Math.floor(preset.columns));
+    const isRoll = labelSettings.printMode === 'roll';
+    const isA4 = !isRoll && preset.paperType === 'a4';
+    const labelWidthMm = isRoll ? paperWidthMm : preset.widthMm;
+    const rowWidthMm = labelWidthMm * cols + gapMm * (cols - 1);
+    let pageContent: string;
+
+    if (isA4) {
+      const labelsPerPage = cols * 8;
+      const pages: string[] = [];
+      for (let i = 0; i < labelsHtml.length; i += labelsPerPage) {
+        pages.push(`<section class="a4-page"><div class="label-grid">${labelsHtml.slice(i, i + labelsPerPage).join('')}</div></section>`);
+      }
+      pageContent = pages.join('');
+    } else if (isRoll) {
+      pageContent = `<div class="roll">${labelsHtml.join('')}</div>`;
+    } else {
       const rows: string[] = [];
       for (let i = 0; i < labelsHtml.length; i += cols) {
-        const rowItems = labelsHtml.slice(i, i + cols);
-        rows.push(`<tr><td style="padding:0;">${rowItems.join(`</td><td style="padding:0;border-left:${labelSettings.gapMm}mm solid transparent;">`)}</td></tr>`);
+        rows.push(`<div class="label-row">${labelsHtml.slice(i, i + cols).join('')}</div>`);
       }
-      gridHtml = `<table style="border-collapse:collapse;width:100%;">${rows.join('')}</table>`;
-    } else {
-      gridHtml = labelsHtml.join(`<div style="height:${labelSettings.gapMm}mm;"></div>`);
+      pageContent = rows.join('');
     }
 
-    const labelWidthMm = preset.widthMm;
-    const totalWidthMm = labelWidthMm * cols + labelSettings.gapMm * (cols - 1) + labelSettings.marginMm * 2;
-    const pageWidth = Math.max(totalWidthMm, 58);
+    const pageRule = isA4
+      ? `size:A4 portrait;margin:${marginMm}mm;`
+      : isRoll
+        ? `size:${paperWidthMm}mm auto;margin:0;`
+        : `size:${rowWidthMm}mm ${preset.heightMm}mm;margin:0;`;
+    const layoutCss = isA4
+      ? `.a4-page{width:100%;min-height:${297 - marginMm * 2}mm;page-break-after:always;}.a4-page:last-child{page-break-after:avoid;}.label-grid{display:grid;grid-template-columns:repeat(${cols},${preset.widthMm}mm);grid-auto-rows:${preset.heightMm}mm;gap:${gapMm}mm;align-content:start;}`
+      : isRoll
+        ? `.roll{width:${paperWidthMm}mm;}.label{width:${paperWidthMm}mm;height:${preset.heightMm}mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}`
+        : `.label-row{display:grid;grid-template-columns:repeat(${cols},${preset.widthMm}mm);gap:${gapMm}mm;width:${rowWidthMm}mm;height:${preset.heightMm}mm;page-break-after:always;}.label-row:last-child{page-break-after:avoid;}`;
+    const autoPrintScript = includeAutoPrint
+      ? `<script>(function(){window.onload=function(){setTimeout(function(){window.focus();window.print();},100);};var mq=window.matchMedia('print');mq.addEventListener('change',function(event){if(!event.matches){setTimeout(function(){window.close();},100);}});})();<\/script>`
+      : '';
 
-    return `<!DOCTYPE html>
-<html><head><title>Cetak Label Barcode</title>
-<meta charset="utf-8">
-<style>
+    return `<!DOCTYPE html><html><head><title>Cetak Label Barcode</title><meta charset="utf-8"><style>
 *{margin:0;padding:0;box-sizing:border-box;}
-@page{margin:${labelSettings.marginMm}mm;}
-html,body{margin:0;padding:0;background:white;width:${pageWidth}mm;}
-body{font-family:'Courier New','Lucida Console',monospace;}
-.label{width:${labelWidthMm}mm;height:${preset.heightMm}mm;overflow:hidden;padding:1mm 1.5mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;page-break-inside:avoid;border:0.1mm dashed #ccc;}
-.label-content{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;}
-svg{width:100%!important;height:auto!important;max-width:100%;shape-rendering:crispEdges;}
+@page{${pageRule}}
+html,body{margin:0;padding:0;background:#fff;${isA4 ? 'width:100%;min-height:100%;' : `width:${isRoll ? paperWidthMm : rowWidthMm}mm;`}}
+body{font-family:Arial,Helvetica,sans-serif;}
+.label{width:${labelWidthMm}mm;height:${preset.heightMm}mm;overflow:hidden;padding:1mm 1.5mm;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;page-break-inside:avoid;}
+.label-content{width:100%;height:100%;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;}
+${layoutCss}
+svg{width:100%!important;max-width:100%;shape-rendering:crispEdges;}
+.barcode-image{display:block;width:100%;height:auto;object-fit:contain;image-rendering:pixelated;}
+.barcode-frame{width:100%;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;}
 .label-price{font-weight:900;color:#059669;margin-top:0.5mm;}
 .label-price-original{font-weight:700;color:#94a3b8;text-decoration:line-through;font-size:80%;margin-top:0.3mm;}
-.label-promo-badge{background:#ef4444;color:white;font-weight:900;padding:0.3mm 1.5mm;border-radius:0.5mm;font-size:60%;margin-bottom:0.5mm;display:inline-block;}
+.label-promo-badge{background:#ef4444;color:white;font-family:Arial,Helvetica,sans-serif;font-weight:900;padding:0.5mm 1.5mm;border-radius:0.5mm;font-size:60%;display:inline-block;}
 .label-name{font-weight:700;color:#1e293b;word-break:break-word;line-height:1.2;text-transform:uppercase;margin-top:0.5mm;}
 .label-valid{font-size:50%;color:#94a3b8;margin-top:0.3mm;}
-@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}body{padding:0;}.label{border:none;}}
-</style></head>
-<body>${gridHtml}
-<script>
-(function(){function doPrint(){try{window.focus();window.print();}catch(e){}}
-window.onload=function(){setTimeout(doPrint,100);};
-var mq=window.matchMedia('print');
-mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close();},100);}});
-})();
-<\/script></body></html>`;
+.shelf-label{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;align-items:stretch;gap:1mm 2mm;text-align:left;font-family:Arial,Helvetica,sans-serif;}
+.shelf-name{grid-column:1;grid-row:1;align-self:start;font-size:${preset.nameFontSize || 22}px;font-weight:900;line-height:1.05;overflow:hidden;overflow-wrap:anywhere;text-align:left;}
+.shelf-promo{grid-column:2;grid-row:1;align-self:start;white-space:nowrap;font-size:10px;}
+.shelf-sku{grid-column:1;grid-row:2;align-self:end;font-family:monospace;font-size:10px;color:#475569;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.shelf-price{grid-column:2;grid-row:2;align-self:end;text-align:right;font-size:${preset.priceFontSize || 28}px;font-weight:900;line-height:1;color:#0f172a;white-space:nowrap;}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
+</style></head><body>${pageContent}${autoPrintScript}</body></html>`;
   };
 
   // Generate single label HTML (barcode + nama + harga + promo)
-  const generateSingleLabel = async (item: { 
+  const generateSingleLabel = (item: {
     code: string; 
     productName: string; 
     price: number;
     originalPrice?: number;
     promoLabel?: string;
     promoValidUntil?: string;
-  }, preset: LabelPreset): Promise<string> => {
+  }, preset: LabelPreset, JsBarcode: typeof import('jsbarcode') | undefined, renderMode: 'svg' | 'png'): string => {
     const parts: string[] = [];
 
+    if (!preset.showBarcode) {
+      const promoIsValid = isValidPromoPrice(item.price, item.originalPrice ?? 0);
+      const promoBadge = item.promoLabel && promoIsValid
+        ? `<div class="shelf-promo label-promo-badge">${escapeHtml(item.promoLabel)}</div>`
+        : '';
+      const shelfPrice = item.price > 0
+        ? `<div class="shelf-price">${item.originalPrice && promoIsValid ? `<small class="label-price-original">Rp ${item.originalPrice.toLocaleString('id-ID')}</small><br>` : ''}Rp ${item.price.toLocaleString('id-ID')}</div>`
+        : '';
+      return `<div class="label"><div class="label-content shelf-label">${preset.showName ? `<div class="shelf-name">${escapeHtml(item.productName.toUpperCase())}</div>` : ''}${promoBadge}<div class="shelf-sku">${escapeHtml(item.code)}</div>${preset.showPrice ? shelfPrice : ''}</div></div>`;
+    }
+
     // Badge promo jika ada
-    if (item.promoLabel && item.originalPrice && item.originalPrice > item.price) {
+    if (item.promoLabel && item.originalPrice && isValidPromoPrice(item.price, item.originalPrice)) {
       parts.push(`<div class="label-promo-badge">${escapeHtml(item.promoLabel)}</div>`);
     }
 
     if (preset.showBarcode) {
-      try {
-        const { default: JsBarcode } = await import('jsbarcode');
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        const barHeight = preset.heightMm * 1.5;
-        const barWidth = Math.max(0.4, preset.widthMm / 80);
-        JsBarcode(svg, item.code, {
+      if (!JsBarcode) throw new Error('jsbarcode belum dimuat');
+      const reservedMm = 4 +
+        (preset.showName ? Math.max(4, (preset.nameFontSize || 8) * 0.4) : 0) +
+        (preset.showPrice ? Math.max(4, (preset.priceFontSize || 9) * 0.4) : 0) +
+        (item.promoLabel && item.originalPrice && item.originalPrice > item.price ? 5 : 0) +
+        (item.promoValidUntil ? 3 : 0);
+      const remainingHeightMm = Math.max(4, preset.heightMm - reservedMm);
+      const barHeight = Math.max(10, Math.min(remainingHeightMm, preset.heightMm * 0.55) * 3.78);
+      const barWidth = Math.max(0.4, preset.widthMm / 80);
+      const barcodeOptions = {
           format: 'CODE128',
           width: barWidth,
           height: barHeight,
           displayValue: true,
           fontSize: Math.max(6, (preset.nameFontSize || 8) - 2),
-          font: 'monospace',
+          font: 'Arial',
           textMargin: 0.5,
           margin: 1,
           background: '#FFFFFF',
           lineColor: '#000000'
-        });
-        const svgMarkup = (svg as unknown as SVGSVGElement).outerHTML
-          .replace(/width="[^"]*"/, '')
-          .replace(/height="[^"]*"/, '');
-        parts.push(`<div style="width:100%;overflow:hidden;">${svgMarkup}</div>`);
-      } catch {
-        parts.push(`<div style="font-size:8px;font-weight:bold;font-family:monospace;padding:2px 0;">${escapeHtml(item.code)}</div>`);
+        };
+      if (renderMode === 'png') {
+        const canvas = document.createElement('canvas');
+        JsBarcode(canvas, item.code, barcodeOptions);
+        parts.push(`<div class="barcode-frame"><img class="barcode-image" src="${canvas.toDataURL('image/png')}" alt="Barcode ${escapeHtml(item.code)}"></div>`);
+      } else {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        JsBarcode(svg, item.code, barcodeOptions);
+        const svgElement = svg as SVGSVGElement;
+        const rawViewBox = svgElement.getAttribute('viewBox');
+        const viewBoxValues = rawViewBox?.trim().split(/\s+/).map(Number);
+        const hasValidViewBox = viewBoxValues?.length === 4 &&
+          viewBoxValues.every(Number.isFinite) && viewBoxValues[2] > 0 && viewBoxValues[3] > 0;
+        const validViewBox = hasValidViewBox && rawViewBox
+          ? rawViewBox
+          : `0 0 ${Number(svgElement.getAttribute('width')) || preset.widthMm * 3.78} ${Number(svgElement.getAttribute('height')) || barHeight}`;
+        svgElement.setAttribute('viewBox', validViewBox);
+        svgElement.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+        svgElement.setAttribute('shape-rendering', 'crispEdges');
+        svgElement.setAttribute('style', `width:100%;height:${barHeight}px;`);
+        svgElement.removeAttribute('width');
+        svgElement.removeAttribute('height');
+        parts.push(`<div class="barcode-frame" style="height:${barHeight}px;">${svgElement.outerHTML}</div>`);
       }
     }
 
@@ -325,7 +386,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
 
     if (preset.showPrice && item.price > 0) {
       // Jika ada promo, tampilkan harga asli yang dicoret + harga promo
-      if (item.originalPrice && item.originalPrice > item.price) {
+      if (item.originalPrice && isValidPromoPrice(item.price, item.originalPrice)) {
         parts.push(`<div class="label-price-original" style="font-size:${(preset.priceFontSize || 9) * 0.8}px;">Rp ${item.originalPrice.toLocaleString('id-ID')}</div>`);
         parts.push(`<div class="label-price" style="font-size:${preset.priceFontSize || 9}px;color:#ef4444;">Rp ${item.price.toLocaleString('id-ID')}</div>`);
       } else {
@@ -407,6 +468,26 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
 
             {showSettings && (
               <div className="space-y-4 pt-2 animate-in slide-in-from-top-2 duration-200">
+                <div className="space-y-1.5">
+                  <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Mode Cetak</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['preset', 'roll'] as const).map(mode => (
+                      <button
+                        key={mode}
+                        onClick={() => updateLabelSettings({ printMode: mode })}
+                        className={cn(
+                          "p-2.5 rounded-xl border-2 text-xs font-black transition-all",
+                          labelSettings.printMode === mode
+                            ? "border-blue-500 bg-blue-50 text-blue-700"
+                            : "border-slate-100 bg-white text-slate-600 hover:border-slate-200"
+                        )}
+                      >
+                        {mode === 'preset' ? 'Preset Label' : `Roll ${printer.paperWidthMm}mm`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Preset ukuran — hanya untuk tipe label aktif */}
                 <div className="space-y-1.5">
                   <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Ukuran Label</label>
@@ -442,7 +523,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
                       min={0}
                       max={10}
                       value={labelSettings.gapMm}
-                      onChange={e => updateLabelSettings({ gapMm: Number(e.target.value) })}
+                      onChange={e => updateLabelSettings({ gapMm: clampNumber(e.target.valueAsNumber, 0, 10, labelSettings.gapMm) })}
                       className="w-full bg-white border-2 border-slate-100 p-2.5 rounded-xl font-bold text-sm text-slate-700 focus:border-blue-500 outline-none transition-all"
                     />
                   </div>
@@ -453,7 +534,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
                       min={0}
                       max={20}
                       value={labelSettings.marginMm}
-                      onChange={e => updateLabelSettings({ marginMm: Number(e.target.value) })}
+                      onChange={e => updateLabelSettings({ marginMm: clampNumber(e.target.valueAsNumber, 0, 20, labelSettings.marginMm) })}
                       className="w-full bg-white border-2 border-slate-100 p-2.5 rounded-xl font-bold text-sm text-slate-700 focus:border-blue-500 outline-none transition-all"
                     />
                   </div>
@@ -469,7 +550,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
                       min={1}
                       max={99}
                       value={copies}
-                      onChange={e => setCopies(Math.max(1, Math.min(99, Number(e.target.value))))}
+                      onChange={e => setCopies(clampNumber(e.target.valueAsNumber, 1, 99, copies))}
                       className="w-16 text-center bg-white border-2 border-slate-100 p-2.5 rounded-xl font-black text-sm text-slate-700 focus:border-blue-500 outline-none transition-all"
                     />
                     <button onClick={() => setCopies(Math.min(99, copies + 1))} className="w-10 h-10 bg-white border border-slate-100 rounded-xl font-black text-slate-500 hover:bg-slate-50 transition-all">+</button>
@@ -544,12 +625,12 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
               onClick={toggleSelectAll}
               className="flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-blue-600 transition-all"
             >
-              {selectedIds.size === filteredProducts.length && filteredProducts.length > 0 ? (
+              {allFilteredSelected ? (
                 <CheckSquare size={16} className="text-blue-500" />
               ) : (
                 <Square size={16} />
               )}
-              {selectedIds.size === filteredProducts.length ? 'Unselect Semua' : 'Select Semua'}
+              {allFilteredSelected ? 'Unselect Semua' : 'Select Semua'}
             </button>
             <span className="text-[10px] font-bold text-slate-400">{filteredProducts.length} produk</span>
           </div>
@@ -584,7 +665,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
                         <input
                           type="number"
                           value={promoPrices[p.id] || ''}
-                          onChange={e => setPromoPrice(p.id, Number(e.target.value))}
+                          onChange={e => setPromoPrice(p.id, e.target.valueAsNumber)}
                           placeholder="Harga promo"
                           className="w-20 text-right bg-rose-50 border border-rose-200 p-1 rounded-lg font-black text-xs text-rose-600 focus:border-rose-500 outline-none transition-all"
                         />
@@ -621,7 +702,7 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
                   let savedCount = 0;
                   for (const p of selectedProducts) {
                     const promoPrice = promoPrices[p.id];
-                    if (promoPrice && promoPrice > 0) {
+                    if (isValidPromoPrice(promoPrice, p.priceRetail)) {
                       await indexdbBarang.updateBarang({
                         ...p,
                         pricePromo: promoPrice,
@@ -750,16 +831,18 @@ mq.addListener(function(mql){if(!mql.matches){setTimeout(function(){window.close
                     className="bg-white rounded-2xl shadow-xl p-5 mx-auto border border-slate-200"
                     style={{ maxWidth: `${activePreset.widthMm * 2.8}px`, width: '100%' }}
                   >
-                    <div
-                      className="mx-auto"
-                      style={{ maxWidth: `${activePreset.widthMm * 2.5}px` }}
-                      dangerouslySetInnerHTML={{ __html: previewHtml }}
+                    <iframe
+                      title="Preview label cetak"
+                      srcDoc={previewHtml}
+                      sandbox=""
+                      className="block w-full rounded-lg border-0 bg-white"
+                      style={{ height: '520px' }}
                     />
                   </div>
 
                   {/* Catatan */}
                   <p className="text-[9px] text-slate-400 font-bold text-center max-w-xs">
-                    💡 Pastikan ukuran kertas printer sesuai dengan preset label yang dipilih.
+                    💡 Pastikan ukuran kertas sesuai preset. Pada dialog cetak, atur Margins: None dan Scale: 100%.
                   </p>
                 </div>
               </div>
