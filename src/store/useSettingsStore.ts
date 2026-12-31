@@ -9,6 +9,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 export interface LabelPreset {
   id: string;
   name: string;
+  paperType: 'sticker' | 'a4';
   /** Lebar label dalam mm */
   widthMm: number;
   /** Tinggi label dalam mm */
@@ -30,20 +31,20 @@ export interface LabelPreset {
 /** Preset ukuran label standar yang umum digunakan */
 export const LABEL_PRESETS: LabelPreset[] = [
   // === Label Barcode Produk (Harga + Nama + Barcode) ===
-  { id: '58x30', name: 'Thermal 58×30mm', widthMm: 58, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 9, nameFontSize: 7 },
-  { id: '58x40', name: 'Thermal 58×40mm', widthMm: 58, heightMm: 40, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 11, nameFontSize: 8 },
-  { id: '80x30', name: 'Thermal 80×30mm', widthMm: 80, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 9, nameFontSize: 7 },
-  { id: '80x50', name: 'Thermal 80×50mm', widthMm: 80, heightMm: 50, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 14, nameFontSize: 10 },
-  { id: '40x25', name: 'Label Kecil 40×25mm', widthMm: 40, heightMm: 25, columns: 2, showPrice: true, showName: false, showBarcode: true, priceFontSize: 8, nameFontSize: 6 },
-  { id: 'a4-grid', name: 'A4 Grid 10×6 (63.5×33.9mm)', widthMm: 63.5, heightMm: 33.9, columns: 3, showPrice: true, showName: true, showBarcode: true, priceFontSize: 10, nameFontSize: 8 },
+  { id: '58x30', name: 'Thermal 58×30mm', paperType: 'sticker', widthMm: 58, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 9, nameFontSize: 7 },
+  { id: '58x40', name: 'Thermal 58×40mm', paperType: 'sticker', widthMm: 58, heightMm: 40, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 11, nameFontSize: 8 },
+  { id: '80x30', name: 'Thermal 80×30mm', paperType: 'sticker', widthMm: 80, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 9, nameFontSize: 7 },
+  { id: '80x50', name: 'Thermal 80×50mm', paperType: 'sticker', widthMm: 80, heightMm: 50, columns: 1, showPrice: true, showName: true, showBarcode: true, priceFontSize: 14, nameFontSize: 10 },
+  { id: '40x25', name: 'Label Kecil 40×25mm', paperType: 'sticker', widthMm: 40, heightMm: 25, columns: 2, showPrice: true, showName: false, showBarcode: true, priceFontSize: 8, nameFontSize: 6 },
+  { id: 'a4-grid', name: 'A4 Grid 3×8 (63.5×33.9mm)', paperType: 'a4', widthMm: 63.5, heightMm: 33.9, columns: 3, showPrice: true, showName: true, showBarcode: true, priceFontSize: 10, nameFontSize: 8 },
 
   // === Label Rak (Shelf Label) — Nama Produk besar + Harga besar, tanpa barcode ===
-  { id: 'shelf-100x50', name: '🏷️ Label Rak 100×50mm', widthMm: 100, heightMm: 50, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 18, nameFontSize: 12 },
-  { id: 'shelf-100x40', name: '🏷️ Label Rak 100×40mm', widthMm: 100, heightMm: 40, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 16, nameFontSize: 10 },
-  { id: 'shelf-80x50', name: '🏷️ Label Rak 80×50mm', widthMm: 80, heightMm: 50, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 16, nameFontSize: 11 },
-  { id: 'shelf-80x35', name: '🏷️ Label Rak 80×35mm', widthMm: 80, heightMm: 35, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 14, nameFontSize: 9 },
-  { id: 'shelf-58x40', name: '🏷️ Label Rak 58×40mm', widthMm: 58, heightMm: 40, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 14, nameFontSize: 9 },
-  { id: 'shelf-58x30', name: '🏷️ Label Rak 58×30mm', widthMm: 58, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 12, nameFontSize: 8 },
+  { id: 'shelf-100x50', name: '🏷️ Label Rak 100×50mm', paperType: 'sticker', widthMm: 100, heightMm: 50, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 32, nameFontSize: 26 },
+  { id: 'shelf-100x40', name: '🏷️ Label Rak 100×40mm', paperType: 'sticker', widthMm: 100, heightMm: 40, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 28, nameFontSize: 22 },
+  { id: 'shelf-80x50', name: '🏷️ Label Rak 80×50mm', paperType: 'sticker', widthMm: 80, heightMm: 50, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 28, nameFontSize: 22 },
+  { id: 'shelf-80x35', name: '🏷️ Label Rak 80×35mm', paperType: 'sticker', widthMm: 80, heightMm: 35, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 24, nameFontSize: 19 },
+  { id: 'shelf-58x40', name: '🏷️ Label Rak 58×40mm', paperType: 'sticker', widthMm: 58, heightMm: 40, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 22, nameFontSize: 17 },
+  { id: 'shelf-58x30', name: '🏷️ Label Rak 58×30mm', paperType: 'sticker', widthMm: 58, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 19, nameFontSize: 15 },
 ];
 
 /** Posisi navbar yang bisa dipindahkan pengguna */
@@ -69,6 +70,8 @@ interface SettingsState {
   label: {
     /** Preset ukuran label aktif */
     activePreset: string;
+    /** Gunakan ukuran preset atau gulungan printer thermal */
+    printMode: 'preset' | 'roll';
     /** Margin antar label (mm) */
     gapMm: number;
     /** Margin halaman (mm) */
@@ -112,6 +115,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
       label: {
         activePreset: '58x30',
+        printMode: 'preset',
         gapMm: 2,
         marginMm: 3,
       },
@@ -153,7 +157,13 @@ export const useSettingsStore = create<SettingsState>()(
           darkMode: persisted.darkMode ?? currentState.darkMode,
           storeInfo: { ...currentState.storeInfo, ...(persisted.storeInfo ?? {}) },
           printer: { ...currentState.printer, ...(persisted.printer ?? {}) },
-          label: { ...currentState.label, ...(persisted.label ?? {}) },
+          label: {
+            ...currentState.label,
+            ...(persisted.label ?? {}),
+            printMode: persisted.label?.printMode === 'roll' ? 'roll' : 'preset',
+            gapMm: Number.isFinite(persisted.label?.gapMm) ? Math.max(0, Math.min(10, persisted.label.gapMm!)) : currentState.label.gapMm,
+            marginMm: Number.isFinite(persisted.label?.marginMm) ? Math.max(0, Math.min(20, persisted.label.marginMm!)) : currentState.label.marginMm,
+          },
           navbar: persisted.navbar ?? currentState.navbar,
         };
       },
