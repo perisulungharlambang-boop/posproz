@@ -256,7 +256,7 @@ const SupplierPage: React.FC = () => {
                     </span>
                     <span className="flex items-center gap-1">
                       <ShoppingCart size={10} />
-                      {supplier.totalPurchases.toLocaleString('id-ID')} Pembelian
+                      {Number(supplier.totalPurchases ?? 0).toLocaleString('id-ID')} Pembelian
                     </span>
                   </div>
                 </div>
