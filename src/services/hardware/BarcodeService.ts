@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useSettingsStore } from '@/store/useSettingsStore';
+import { LABEL_PRESETS, useSettingsStore } from '@/store/useSettingsStore';
 
 const escapeHtml = (value: unknown): string => String(value ?? '')
   .replace(/&/g, '&amp;')
@@ -38,14 +38,13 @@ class BarcodeService {
     const settings = useSettingsStore.getState();
     const renderMode = settings.printer?.barcodeRenderMode ?? 'svg';
 
-    // ✅ UKURAN KOMPAK UNTUK THERMAL 58MM
-    const CONTAINER_WIDTH = 130;
+    const CONTAINER_WIDTH = Math.round((settings.printer?.paperWidthMm ?? 58) * 3.78 - 15);
     const BAR_WIDTH = 0.8;
     const BAR_HEIGHT = 22;
     const FONT_SIZE = 8;
 
-    const wrapperStyle = `display:flex;flex-direction:column;align-items:center;justify-content:flex-start;background:white;padding:1px;width:100%;max-width:${CONTAINER_WIDTH}px;margin:0 auto;overflow:hidden;`;
-    const nameDisplay = productName ? `<div style="font-size:6px;font-weight:bold;text-align:center;margin-top:1px;padding:0 1px;word-break:break-word;max-width:${CONTAINER_WIDTH}px;line-height:1.1;">${escapeHtml(productName.toUpperCase())}</div>` : '';
+    const wrapperStyle = `display:flex;flex-direction:column;align-items:center;justify-content:flex-start;background:white;padding:1px;width:100%;max-width:100%;margin:0 auto;overflow:hidden;`;
+    const nameDisplay = productName ? `<div style="font-size:6px;font-weight:bold;text-align:center;margin-top:1px;padding:0 1px;word-break:break-word;width:100%;max-width:100%;line-height:1.1;">${escapeHtml(productName.toUpperCase())}</div>` : '';
     const priceDisplay = price && price > 0 ? `<div style="font-size:7px;font-weight:900;text-align:center;margin-top:0;color:#059669;">Rp ${price.toLocaleString('id-ID')}</div>` : '';
 
     if (renderMode === 'png') {
@@ -74,21 +73,14 @@ class BarcodeService {
     svgEl.setAttribute('viewBox', validViewBox);
     svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svgEl.setAttribute('shape-rendering', 'crispEdges');
-    const svgMarkup = svg.outerHTML.replace(/width="[^"]*"/, '').replace(/height="[^"]*"/, '').replace('<svg', `<svg style="width:100%;height:auto;max-width:${CONTAINER_WIDTH}px;display:block;"`);
+    const svgMarkup = svg.outerHTML.replace(/width="[^"]*"/, '').replace(/height="[^"]*"/, '').replace('<svg', '<svg style="width:100%;height:auto;max-width:100%;display:block;"');
     return `<div style="${wrapperStyle}"><div style="width:100%;overflow:hidden;text-align:center;">${svgMarkup}</div>${nameDisplay}${priceDisplay}</div>`;
-  }
-
-  // 🔴 Helper: ambil lebar kertas printer dari settings (58mm / 80mm / auto)
-  private _getPaperWidth(): number {
-    const settings = useSettingsStore.getState();
-    return settings.printer?.paperWidthMm || 58;
   }
 
   async generateBarcodePrintHtml(code: string, productName?: string, price?: number): Promise<string> {
     const JsBarcode = (await import('jsbarcode')).default;
     const barcodeHtml = this._generateBarcodeHtml(code, productName, price, JsBarcode);
-    const paperWidth = this._getPaperWidth();
-    return this._generateRollPrintHtml([barcodeHtml], 'Cetak Barcode', paperWidth);
+    return this._generatePrintHtml([barcodeHtml], 'Cetak Barcode');
   }
 
   async generateMultiBarcodePrintHtml(items: Array<{ code: string; productName?: string; price?: number }>): Promise<string> {
@@ -96,14 +88,66 @@ class BarcodeService {
     const labelsHtml = items.map(item =>
       this._generateBarcodeHtml(item.code, item.productName, item.price, JsBarcode)
     );
-    const paperWidth = this._getPaperWidth();
-    return this._generateRollPrintHtml(labelsHtml, 'Cetak Barcode Massal', paperWidth);
+    return this._generatePrintHtml(labelsHtml, 'Cetak Barcode Massal');
   }
 
-  private _generateRollPrintHtml(labels: string[], title: string, paperWidth: number): string {
+  private _generatePrintHtml(labels: string[], title: string): string {
+    const { label, printer } = useSettingsStore.getState();
+    const preset = LABEL_PRESETS.find(item => item.id === label.activePreset) ?? LABEL_PRESETS[0];
+    const printMode = label.printMode === 'roll' ? 'roll' : 'preset';
+    const isRoll = printMode === 'roll';
+    const isA4 = !isRoll && preset.paperType === 'a4';
+    const paperWidth = printer.paperWidthMm === 80 ? 80 : 58;
+    const gapMm = Number.isFinite(label.gapMm) ? Math.max(0, Math.min(5, label.gapMm)) : 2;
+    const marginMm = Number.isFinite(label.marginMm) ? Math.max(0, Math.min(20, label.marginMm)) : 3;
+    const columns = Math.max(1, Math.floor(preset.columns));
+    const rowWidthMm = preset.widthMm * columns + gapMm * (columns - 1);
+    const pageWidthMm = isRoll ? paperWidth : isA4 ? 210 : rowWidthMm;
+    const pageRule = isRoll
+      ? `size:${paperWidth}mm auto;margin:0;`
+      : isA4
+        ? `size:A4 portrait;margin:${marginMm}mm;`
+        : `size:${rowWidthMm}mm ${preset.heightMm}mm;margin:0;`;
+    const layoutCss = isRoll
+      ? `.roll{width:${paperWidth}mm;}.label{width:${paperWidth}mm;height:${preset.heightMm + gapMm}mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}`
+      : isA4
+        ? `.a4-page{width:100%;min-height:${297 - marginMm * 2}mm;page-break-after:always;}.a4-page:last-child{page-break-after:avoid;}.label-grid{display:grid;grid-template-columns:repeat(${columns},${preset.widthMm}mm);grid-auto-rows:${preset.heightMm}mm;gap:${marginMm}mm;align-content:start;}`
+        : `.label-row{display:grid;grid-template-columns:repeat(${columns},${preset.widthMm}mm);gap:${gapMm}mm;width:${rowWidthMm}mm;height:${preset.heightMm}mm;page-break-after:always;}.label-row:last-child{page-break-after:avoid;}`;
+
+    let pageContent: string;
+    if (isRoll) {
+      pageContent = `<div class="roll">${labels.map(item => `<div class="label">${item}</div>`).join('')}</div>`;
+    } else if (isA4) {
+      const labelsPerPage = columns * 8;
+      const pages: string[] = [];
+      for (let index = 0; index < labels.length; index += labelsPerPage) {
+        const pageLabels = labels.slice(index, index + labelsPerPage)
+          .map(item => `<div class="label">${item}</div>`).join('');
+        pages.push(`<section class="a4-page"><div class="label-grid">${pageLabels}</div></section>`);
+      }
+      pageContent = pages.join('');
+    } else {
+      const rows: string[] = [];
+      for (let index = 0; index < labels.length; index += columns) {
+        rows.push(`<div class="label-row">${labels.slice(index, index + columns)
+          .map(item => `<div class="label">${item}</div>`).join('')}</div>`);
+      }
+      pageContent = rows.join('');
+    }
+
     const printScript = `<script>(function(){window.onload=function(){setTimeout(function(){window.focus();window.print();},80);};var mq=window.matchMedia('print');mq.addEventListener('change',function(event){if(!event.matches){setTimeout(function(){window.close();},50);}});})();<\/script>`;
-    const labelMarkup = labels.map(label => `<div class="label">${label}</div>`).join('');
-    return `<!DOCTYPE html><html><head><title>${escapeHtml(title)}</title><meta charset="utf-8"><style>*{margin:0;padding:0;box-sizing:border-box;}@page{size:${paperWidth}mm auto;margin:0;}html,body{margin:0;padding:0;width:${paperWidth}mm;background:#fff;}body{font-family:Arial,Helvetica,sans-serif;}.label{width:${paperWidth}mm;min-height:20mm;padding:1mm 2mm;border-bottom:0.3mm dashed #64748b;page-break-inside:avoid;}.label:last-child{border-bottom:0;}svg{width:100%!important;height:auto!important;shape-rendering:crispEdges;}@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style></head><body>${labelMarkup}${printScript}</body></html>`;
+    return `<!DOCTYPE html><html><head><title>${escapeHtml(title)}</title><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box;}
+@page{${pageRule}}
+html,body{margin:0;padding:0;width:${isA4 ? '100%' : `${pageWidthMm}mm`};background:#fff;}
+body{font-family:Arial,Helvetica,sans-serif;}
+.label{width:${isRoll ? paperWidth : preset.widthMm}mm;height:${preset.heightMm}mm;padding:1mm 1.5mm;overflow:hidden;display:flex;align-items:center;justify-content:center;page-break-inside:avoid;}
+.label>div{width:100%;}
+${layoutCss}
+svg{width:100%!important;height:auto!important;shape-rendering:crispEdges;}
+${isRoll ? `@media print{html,body{width:${paperWidth}mm!important;margin:0!important;padding:0!important;}.roll,.label{width:${paperWidth}mm!important;}}` : ''}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
+</style></head><body>${pageContent}${printScript}</body></html>`;
   }
 
   /**
@@ -278,9 +322,20 @@ class BarcodeService {
   }
 
   private _printViaIframe(htmlContent: string): void {
+    const { label, printer } = useSettingsStore.getState();
+    const preset = LABEL_PRESETS.find(item => item.id === label.activePreset) ?? LABEL_PRESETS[0];
+    const isRoll = label.printMode === 'roll';
+    const isA4 = !isRoll && preset.paperType === 'a4';
+    const gapMm = Number.isFinite(label.gapMm) ? Math.max(0, Math.min(5, label.gapMm)) : 2;
+    const columns = Math.max(1, Math.floor(preset.columns));
+    const pageWidthMm = isRoll
+      ? printer.paperWidthMm
+      : isA4
+        ? 210
+        : preset.widthMm * columns + gapMm * (columns - 1);
     var iframe = document.createElement('iframe');
-    iframe.style.position = 'absolute'; iframe.style.width = `${this._getPaperWidth()}mm`; iframe.style.height = '0';
-    iframe.style.border = '0'; iframe.style.left = '-9999px'; iframe.style.top = '-9999px';
+    iframe.style.position = 'absolute'; iframe.style.width = `${pageWidthMm}mm`; iframe.style.height = '1px';
+    iframe.style.border = '0'; iframe.style.left = '-9999px'; iframe.style.top = '0';
     document.body.appendChild(iframe);
     var doc = iframe.contentWindow?.document || iframe.contentDocument;
     if (!doc) { document.body.removeChild(iframe); return; }

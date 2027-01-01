@@ -16,6 +16,7 @@
 - [🔐 Manajemen Akun & Role](#-manajemen-akun--role)
 - [🖨️ Printer & Barcode](#️-printer--barcode)
 - [📦 Import & Backup Data](#-import--backup-data)
+- [📱 Aplikasi Android](#-aplikasi-android-capacitor)
 - [🌐 Deployment](#-deployment)
 - [❓ FAQ](#-faq)
 
@@ -592,6 +593,53 @@ npm run preview
 4. Halaman reload otomatis
 
 > ⚠️ Restore **menghapus semua data saat ini** dan menggantinya dengan data backup!
+
+## 📱 Aplikasi Android (Capacitor)
+
+Identitas Android aplikasi ini adalah `com.posproz.app` (nama launcher **Posproz**).
+APK ini merupakan instalasi baru; pelanggan harus menghapus APK lama sebelum memasang
+yang baru. Data yang belum tersinkron ke Supabase tidak ikut berpindah.
+
+### Persiapan
+
+- Node.js dan Android Studio dengan Android SDK Platform 37 serta Build-Tools 37.0.0.
+- Java Development Kit yang didukung Android Gradle Plugin.
+
+### Build APK uji
+
+```bash
+npm run android:apk:debug
+```
+
+APK uji berada di `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### Build APK rilis
+
+Buat signing key baru secara privat dan simpan cadangan aman. Jangan commit key atau
+password-nya; Android memerlukan key yang sama untuk semua pembaruan aplikasi ini.
+
+```bash
+keytool -genkeypair -v -keystore android/app/posproz-release.jks -alias posproz -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Buat `android/keystore.properties` secara lokal (file ini diabaikan Git):
+
+```properties
+storeFile=app/posproz-release.jks
+storePassword=ISI_PASSWORD_KEYSTORE
+keyAlias=posproz
+keyPassword=ISI_PASSWORD_KEY
+```
+
+Lalu jalankan:
+
+```bash
+npm run android:apk:release
+```
+
+APK rilis berada di `android/app/build/outputs/apk/release/app-release.apk`.
+Untuk rilis berikutnya, pertahankan application ID dan signing key, serta naikkan
+`versionCode` di `android/app/build.gradle`.
 
 ---
 

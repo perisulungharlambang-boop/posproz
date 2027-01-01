@@ -37,4 +37,7 @@ const viteConfig: UserConfig = {
   },
 };
 
-export default defineConfig(() => viteConfig);
+export default defineConfig(({ mode }) => ({
+  ...viteConfig,
+  base: mode === 'capacitor' ? './' : '/',
+}));

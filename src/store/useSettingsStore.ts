@@ -47,6 +47,60 @@ export const LABEL_PRESETS: LabelPreset[] = [
   { id: 'shelf-58x30', name: '🏷️ Label Rak 58×30mm', paperType: 'sticker', widthMm: 58, heightMm: 30, columns: 1, showPrice: true, showName: true, showBarcode: false, priceFontSize: 19, nameFontSize: 15 },
 ];
 
+const getPreset = (id: string | undefined): LabelPreset | undefined =>
+  LABEL_PRESETS.find(preset => preset.id === id);
+
+const clampSetting = (value: unknown, min: number, max: number, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(min, Math.min(max, value))
+    : fallback;
+
+const normalizePrinterSettings = (
+  printer: SettingsState['printer']
+): SettingsState['printer'] => ({
+  ...printer,
+  paperWidthMm: printer.paperWidthMm === 80 ? 80 : 58,
+});
+
+const getRollCompatiblePreset = (preset: LabelPreset, paperWidthMm: 58 | 80): LabelPreset => {
+  if (preset.paperType === 'sticker' && preset.widthMm <= paperWidthMm) return preset;
+
+  const fallbackId = preset.id.startsWith('shelf-')
+    ? paperWidthMm === 58 ? 'shelf-58x40' : 'shelf-80x35'
+    : paperWidthMm === 58 ? '58x30' : '80x30';
+  return getPreset(fallbackId) ?? LABEL_PRESETS[0];
+};
+
+const normalizePrintSettings = (
+  label: SettingsState['label'],
+  printer: SettingsState['printer']
+): SettingsState['label'] => {
+  const paperWidthMm = printer.paperWidthMm === 80 ? 80 : 58;
+  const printMode = label.printMode === 'roll' ? 'roll' : 'preset';
+  const storedPreset = getPreset(label.activePreset) ?? getPreset('58x30')!;
+  const savedPreset = getPreset(label.presetBeforeRoll)?.id;
+  let activePreset = storedPreset;
+  let presetBeforeRoll = savedPreset;
+  const marginMm = clampSetting(label.marginMm, 0, 20, 3);
+
+  if (printMode === 'roll') {
+    if (!presetBeforeRoll && (storedPreset.paperType === 'a4' || storedPreset.widthMm > paperWidthMm)) {
+      presetBeforeRoll = storedPreset.id;
+    }
+    activePreset = getRollCompatiblePreset(storedPreset, paperWidthMm);
+  } else {
+    if (presetBeforeRoll) activePreset = getPreset(presetBeforeRoll) ?? storedPreset;
+    presetBeforeRoll = undefined;
+  }
+
+  const gapDefault = printMode === 'preset' && activePreset.paperType === 'a4' ? marginMm : 2;
+  const gapMm = printMode === 'preset' && activePreset.paperType === 'a4'
+    ? marginMm
+    : clampSetting(label.gapMm, 0, 5, gapDefault);
+
+  return { ...label, activePreset: activePreset.id, presetBeforeRoll, printMode, gapMm, marginMm };
+};
+
 /** Posisi navbar yang bisa dipindahkan pengguna */
 export type NavbarPosition = 'bottom' | 'top' | 'left' | 'right';
 
@@ -70,6 +124,8 @@ interface SettingsState {
   label: {
     /** Preset ukuran label aktif */
     activePreset: string;
+    /** Preset yang dipilih sebelum beralih ke roll */
+    presetBeforeRoll?: string;
     /** Gunakan ukuran preset atau gulungan printer thermal */
     printMode: 'preset' | 'roll';
     /** Margin antar label (mm) */
@@ -130,12 +186,32 @@ export const useSettingsStore = create<SettingsState>()(
       updateStoreInfo: (info) => set((state) => ({ 
         storeInfo: { ...state.storeInfo, ...info } 
       })),
-      updatePrinterSettings: (printer) => set((state) => ({
-        printer: { ...state.printer, ...printer },
-      })),
-      updateLabelSettings: (label) => set((state) => ({
-        label: { ...state.label, ...label },
-      })),
+      updatePrinterSettings: (printer) => set((state) => {
+        const nextPrinter = normalizePrinterSettings({
+          ...state.printer,
+          ...printer,
+        });
+        return {
+          printer: nextPrinter,
+          label: normalizePrintSettings(state.label, nextPrinter),
+        };
+      }),
+      updateLabelSettings: (label) => set((state) => {
+        const nextLabel = { ...state.label, ...label };
+        if (label.printMode === 'roll' && state.label.printMode !== 'roll') {
+          nextLabel.presetBeforeRoll = state.label.activePreset;
+        } else if (label.activePreset && state.label.printMode === 'roll') {
+          nextLabel.presetBeforeRoll = label.activePreset;
+        } else if (label.printMode === 'preset') {
+          nextLabel.activePreset = state.label.presetBeforeRoll ?? nextLabel.activePreset;
+          nextLabel.presetBeforeRoll = undefined;
+          if (label.activePreset) {
+            const selectedPreset = getPreset(label.activePreset);
+            nextLabel.gapMm = selectedPreset?.paperType === 'a4' ? state.label.marginMm : 2;
+          }
+        }
+        return { label: normalizePrintSettings(nextLabel, state.printer) };
+      }),
       setNavbarPosition: (position) => set((state) => ({
         navbar: { ...state.navbar, position, isCustom: false },
       })),
@@ -146,24 +222,24 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'pos-app-settings',
       storage: createJSONStorage(() => localStorage),
-      version: 4,
+      version: 5,
+      migrate: (persistedState) => persistedState as Partial<SettingsState>,
       // 🔴 Pastikan state baru selalu punya field navbar (untuk upgrade dari versi lama)
       // Hanya gabungkan field data (bukan fungsi) agar fungsi store tidak tertimpa undefined
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<SettingsState>;
+        const printer = normalizePrinterSettings({ ...currentState.printer, ...(persisted.printer ?? {}) });
+        const label = normalizePrintSettings({
+          ...currentState.label,
+          ...(persisted.label ?? {}),
+        }, printer);
         return {
           ...currentState,
           isWholesaleMode: persisted.isWholesaleMode ?? currentState.isWholesaleMode,
           darkMode: persisted.darkMode ?? currentState.darkMode,
           storeInfo: { ...currentState.storeInfo, ...(persisted.storeInfo ?? {}) },
-          printer: { ...currentState.printer, ...(persisted.printer ?? {}) },
-          label: {
-            ...currentState.label,
-            ...(persisted.label ?? {}),
-            printMode: persisted.label?.printMode === 'roll' ? 'roll' : 'preset',
-            gapMm: Number.isFinite(persisted.label?.gapMm) ? Math.max(0, Math.min(10, persisted.label.gapMm!)) : currentState.label.gapMm,
-            marginMm: Number.isFinite(persisted.label?.marginMm) ? Math.max(0, Math.min(20, persisted.label.marginMm!)) : currentState.label.marginMm,
-          },
+          printer,
+          label,
           navbar: persisted.navbar ?? currentState.navbar,
         };
       },
