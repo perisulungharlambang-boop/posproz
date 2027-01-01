@@ -5,6 +5,11 @@ node_modules/
 dist/
 dist-ssr/
 *.tsbuildinfo
+android/.gradle/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
 
 # Environment (KREDENSIAL — JANGAN pernah di-commit)
 .env

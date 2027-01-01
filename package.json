@@ -6,11 +6,17 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
+    "build:android": "vite build --mode capacitor && cap sync android",
+    "android:apk:debug": "npm run build:android && cd android && ./gradlew assembleDebug",
+    "android:apk:release": "npm run build:android && cd android && ./gradlew assembleRelease",
+    "android:open": "cap open android",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "@supabase/supabase-js": "^2.108.1",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
@@ -29,6 +35,7 @@
     "zustand": "^5.0.12"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@types/jsbarcode": "^3.11.4",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
