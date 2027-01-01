@@ -26,6 +26,38 @@ export interface Supplier {
   updated_at: number;
 }
 
+const normalizeSupplier = (supplier: Record<string, unknown>): Supplier => {
+  const toString = (value: unknown): string => typeof value === 'string' ? value : '';
+  const toNumber = (value: unknown): number => {
+    const number = Number(value ?? 0);
+    return Number.isFinite(number) ? number : 0;
+  };
+  const toTimestamp = (value: unknown): number => {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string') {
+      const number = Number(value);
+      if (Number.isFinite(number)) return number;
+      const timestamp = Date.parse(value);
+      if (Number.isFinite(timestamp)) return timestamp;
+    }
+    return Date.now();
+  };
+
+  return {
+    id: toString(supplier.id),
+    name: toString(supplier.name),
+    phone: toString(supplier.phone),
+    address: toString(supplier.address),
+    contactPerson: toString(supplier.contactPerson ?? supplier.contact_person),
+    npwp: toString(supplier.npwp),
+    notes: toString(supplier.notes),
+    productCount: toNumber(supplier.productCount ?? supplier.product_count),
+    totalPurchases: toNumber(supplier.totalPurchases ?? supplier.total_purchases),
+    created_at: toTimestamp(supplier.created_at),
+    updated_at: toTimestamp(supplier.updated_at),
+  };
+};
+
 class IndexDBSupplier {
   private dbName: string = "supplierDB";
   private storeName: string = "suppliers";
@@ -110,7 +142,8 @@ class IndexDBSupplier {
         if (!error && data) {
           // 🔴 BUG FIX: array kosong dari PG tidak boleh menutupi data lokal pending
           const localRows = await (offlineDB as any).suppliers.toArray();
-          return mergeRemoteWithLocal(data as Supplier[], localRows, (r) =>
+          const remoteSuppliers = data.map(normalizeSupplier);
+          return mergeRemoteWithLocal(remoteSuppliers, localRows, (r) =>
             (offlineDB as any).suppliers.put({ ...r, sync_status: 'synced' })
           );
         }
@@ -155,7 +188,7 @@ class IndexDBSupplier {
           .select('*')
           .eq('id', id)
           .maybeSingle();
-        if (!error && data) return data as Supplier;
+        if (!error && data) return normalizeSupplier(data);
       } catch (err) {
         console.error("PG Get Supplier Error:", err);
       }
