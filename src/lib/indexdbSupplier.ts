@@ -44,6 +44,7 @@ const normalizeSupplier = (supplier: Record<string, unknown>): Supplier => {
   };
 
   return {
+    ...supplier,
     id: toString(supplier.id),
     name: toString(supplier.name),
     phone: toString(supplier.phone),
@@ -104,22 +105,9 @@ class IndexDBSupplier {
     if (isFirebaseConfigured) {
       try {
         const querySnapshot = await getDocs(collection(db, 'suppliers'));
-        const fbSuppliers = querySnapshot.docs.map(d => {
-          const data = d.data();
-          return {
-            id: data.id,
-            name: data.name || '',
-            phone: data.phone || '',
-            address: data.address || '',
-            contactPerson: data.contactPerson || '',
-            npwp: data.npwp || '',
-            notes: data.notes || '',
-            productCount: Number(data.productCount ?? 0),
-            totalPurchases: Number(data.totalPurchases ?? 0),
-            created_at: Number(data.created_at || Date.now()),
-            updated_at: Number(data.updated_at || Date.now()),
-          } as Supplier;
-        });
+        const fbSuppliers = querySnapshot.docs.map(d =>
+          normalizeSupplier({ ...d.data(), id: d.data().id ?? d.id })
+        );
 
         if (fbSuppliers.length > 0) {
           // Sync senyap ke local Dexie
@@ -141,7 +129,7 @@ class IndexDBSupplier {
           .order('updated_at', { ascending: false });
         if (!error && data) {
           // 🔴 BUG FIX: array kosong dari PG tidak boleh menutupi data lokal pending
-          const localRows = await (offlineDB as any).suppliers.toArray();
+          const localRows = (await (offlineDB as any).suppliers.toArray()).map(normalizeSupplier);
           const remoteSuppliers = data.map(normalizeSupplier);
           return mergeRemoteWithLocal(remoteSuppliers, localRows, (r) =>
             (offlineDB as any).suppliers.put({ ...r, sync_status: 'synced' })
@@ -153,7 +141,8 @@ class IndexDBSupplier {
     }
 
     // ✅ Satu jalur: baca dari Dexie
-    return (offlineDB as any).suppliers.toArray();
+    const localRows = await (offlineDB as any).suppliers.toArray();
+    return localRows.map(normalizeSupplier);
   }
 
   async getById(id: string): Promise<Supplier | undefined> {
@@ -162,19 +151,7 @@ class IndexDBSupplier {
         const docSnap = await getDoc(doc(db, 'suppliers', id));
         if (docSnap.exists()) {
           const data = docSnap.data();
-          return {
-            id: data.id,
-            name: data.name || '',
-            phone: data.phone || '',
-            address: data.address || '',
-            contactPerson: data.contactPerson || '',
-            npwp: data.npwp || '',
-            notes: data.notes || '',
-            productCount: Number(data.productCount ?? 0),
-            totalPurchases: Number(data.totalPurchases ?? 0),
-            created_at: Number(data.created_at || Date.now()),
-            updated_at: Number(data.updated_at || Date.now()),
-          } as Supplier;
+          return normalizeSupplier({ ...data, id: data.id ?? docSnap.id });
         }
       } catch (err) {
         console.error("Firebase Get Supplier Error:", err);
@@ -195,7 +172,8 @@ class IndexDBSupplier {
     }
 
     // ✅ Satu jalur: baca dari Dexie
-    return (offlineDB as any).suppliers.get(id);
+    const supplier = await (offlineDB as any).suppliers.get(id);
+    return supplier ? normalizeSupplier(supplier) : undefined;
   }
 
   async save(supplier: Supplier): Promise<void> {
